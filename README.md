@@ -42,12 +42,20 @@ A data steward defines business terms, metrics and allowed joins offline in `sem
 - A dataset with no section has no terms, metrics or joins. That is not an error.
 - `GET /semantic/terms`: every term of the active dataset with its description, plus the semantic-layer `version` recorded for audit, or `null` with no active dataset. No endpoint can edit terms.
 
+### Questions
+
+The planner uses Google Gemini when `GEMINI_API_KEY` and `QUERIOUS_LLM_MODEL` are set in the backend's environment. Without them a question fails at the planning stage with a clear message, and nothing runs on your data. Tests always use the mock provider.
+
+- `POST /questions` with `{"question": "..."}`: starts one run (plan, check, compile, run, summary) and returns `{"question_id": ...}` at once.
+- `GET /questions/{question_id}`: the current `stage` (`understanding`, `planning`, `checking`, `running`) while `state` is `working`. The browser polls it about every 500 ms. When the run finishes, `state` is `done` with the `answer` (headline, summary, "How I read your question", plan steps and table), or `failed` with the reason and the stages tried, and no number. It never contains SQL.
+- `GET /questions/{question_id}/events`: the run's audit events from `data/audit.sqlite`: the question with the dataset fingerprint, the plan with the model, the compiled SQL, the execution metadata (never row values) and any errors. It is read-only and answers only after the run has finished (409 before that). Open `http://127.0.0.1:8000/docs` to try all three.
+
 ### Frontend (`frontend/`)
 
 ```powershell
 cd frontend
 npm ci
-npm run dev                         # http://localhost:5173 (start the backend first; /datasets, /semantic
+npm run dev                         # http://localhost:5173 (start the backend first; /datasets, /semantic, /questions
                                     # and /health are proxied to http://127.0.0.1:8000)
 npm test
 npm run build                       # output in frontend/dist/

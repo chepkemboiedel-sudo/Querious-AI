@@ -64,7 +64,7 @@ def test_store_is_a_local_sqlite_file_in_the_data_folder(data_dir: Path) -> None
 def test_events_carry_a_schema_version_and_utc_timestamp(store: AuditStore) -> None:
     stored = store.append(QuestionEvent(question_id="q", question="hi"))
     event = store.read("q")[0].event
-    assert event.schema_version == EVENT_SCHEMA_VERSION == 1
+    assert event.schema_version == EVENT_SCHEMA_VERSION == 2
     assert event.timestamp.utcoffset() == dt.timedelta(0)
     assert event == stored.event
 
@@ -135,12 +135,12 @@ def test_unknown_event_types_are_kept_not_dropped(store: AuditStore) -> None:
         connection.execute(
             "INSERT INTO audit_events (question_id, attempt, event_type, schema_version, timestamp, data)"
             " VALUES (?, ?, ?, ?, ?, ?)",
-            ("q", 1, "provenance", 2, "2026-12-05T10:00:00+00:00", json.dumps({"rows_considered": 42})),
+            ("q", 1, "provenance", EVENT_SCHEMA_VERSION + 1, "2026-12-05T10:00:00+00:00", json.dumps({"rows_considered": 42})),
         )
         connection.execute(
             "INSERT INTO audit_events (question_id, attempt, event_type, schema_version, timestamp, data)"
             " VALUES (?, ?, ?, ?, ?, ?)",
-            ("q", 1, "check_result", 2, "2026-12-05T10:00:01+00:00",
+            ("q", 1, "check_result", EVENT_SCHEMA_VERSION + 1, "2026-12-05T10:00:01+00:00",
              json.dumps({"check": "c", "passed": True, "detail": None, "applicability": "high"})),
         )
     read = store.read("q")
@@ -231,3 +231,47 @@ def test_audit_does_not_import_the_pipeline() -> None:
                 assert not node.module.startswith("app.pipeline"), path.name
             if isinstance(node, ast.Import):
                 assert not any(a.name.startswith("app.pipeline") for a in node.names), path.name
+
+
+# --- version 2 (ADR 0001, Issue #23) -----------------------------------------------------
+
+def test_v2_events_round_trip(store: AuditStore) -> None:
+    from app.audit.events import CompiledQueryEvent, ExecutionEvent
+
+    written = [
+        QuestionEvent(question_id="q", question="hi", dataset_fingerprint="sha256:abc"),
+        PlanAttemptEvent(question_id="q", attempt=1, plan=PLAN, model="mock", prompt_version="planner-v1"),
+        CompiledQueryEvent(question_id="q", attempt=1, sql="SELECT 1", plan=PLAN, today="2026-12-05",
+                           semantic_version="1"),
+        ExecutionEvent(question_id="q", attempt=1, columns=["amount"], row_count=3, truncated=False,
+                       elapsed_ms=4),
+    ]
+    for event in written:
+        store.append(event)
+    assert [s.event for s in store.read("q")] == written
+
+
+def test_v1_rows_read_back_with_v2_defaults(store: AuditStore) -> None:
+    store.append(QuestionEvent(question_id="q", question="hi"))
+    with sqlite3.connect(store.path) as connection:
+        for event_type, data in (("question", {"question": "old"}), ("plan_attempt", {"plan": PLAN})):
+            connection.execute(
+                "INSERT INTO audit_events (question_id, attempt, event_type, schema_version, timestamp, data)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                ("q", 1, event_type, 1, "2026-12-05T10:00:00+00:00", json.dumps(data)),
+            )
+    old_question, old_plan = (s.event for s in store.read("q")[1:])
+    assert isinstance(old_question, QuestionEvent) and old_question.dataset_fingerprint is None
+    assert old_question.schema_version == 1
+    assert isinstance(old_plan, PlanAttemptEvent) and old_plan.model is None and old_plan.plan == PLAN
+
+
+def test_execution_event_has_no_field_for_row_values() -> None:
+    from app.audit.events import ExecutionEvent
+
+    assert set(ExecutionEvent.model_fields) == {
+        "schema_version", "question_id", "attempt", "timestamp", "event_type",
+        "columns", "row_count", "truncated", "elapsed_ms",
+    }
+    with pytest.raises(ValidationError):
+        ExecutionEvent(question_id="q", row_count=1, truncated=False, elapsed_ms=1, rows=[[1]])

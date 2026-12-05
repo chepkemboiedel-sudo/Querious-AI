@@ -96,3 +96,67 @@ export async function getTerms(): Promise<SemanticLayer | null> {
   const body = await request<{ semantic_layer: SemanticLayer | null }>("/semantic/terms");
   return body.semantic_layer;
 }
+
+// --- questions (Issue #23; OD-6, AR-12) ---------------------------------------------------
+
+/** The four stages a run reports while it works (AR-12). */
+export type Stage = "understanding" | "planning" | "checking" | "running";
+
+/** The finished answer. It never holds SQL or the raw plan (RC-13). */
+export interface Answer {
+  status: "answered" | "empty";
+  headline: string | null;
+  summary: string | null;
+  message: string | null;
+  how_i_read: string[];
+  plan_steps: string[];
+  columns: string[];
+  rows: unknown[][];
+  row_count: number;
+  truncated: boolean;
+}
+
+export interface Failure {
+  reason: string;
+  message: string;
+  tried: Stage[];
+}
+
+export type QuestionStatus =
+  | { question_id: string; state: "working"; stage: Stage }
+  | { question_id: string; state: "done"; stage: Stage; answer: Answer }
+  | { question_id: string; state: "failed"; stage: Stage | null; failure: Failure };
+
+/** How often the browser asks for the stage (OD-6: about every 500 ms). */
+export const POLL_INTERVAL_MS = 500;
+
+export async function askQuestion(question: string): Promise<string> {
+  const body = await request<{ question_id: string }>("/questions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+  return body.question_id;
+}
+
+export async function getQuestion(questionId: string): Promise<QuestionStatus> {
+  return request<QuestionStatus>(`/questions/${encodeURIComponent(questionId)}`);
+}
+
+/**
+ * Poll a question about every 500 ms until it finishes. `onUpdate` gets every status,
+ * including the last. Resolves with the finished status; `signal` stops polling.
+ */
+export async function pollQuestion(
+  questionId: string,
+  onUpdate: (status: QuestionStatus) => void,
+  { intervalMs = POLL_INTERVAL_MS, signal }: { intervalMs?: number; signal?: AbortSignal } = {},
+): Promise<QuestionStatus> {
+  for (;;) {
+    if (signal?.aborted) throw new DOMException("Polling stopped.", "AbortError");
+    const status = await getQuestion(questionId);
+    onUpdate(status);
+    if (status.state !== "working") return status;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}

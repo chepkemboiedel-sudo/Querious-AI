@@ -67,7 +67,7 @@ These shapes are shared by many Issues. Change their shape only through an ADR, 
 |---|---|---|
 | Query plan (IR): filters, aggregations, grouping, sorting, top-N, time bucketing, declared joins (OQ-02) | `pipeline/ir.py` | planner, validator, compiler, risk, trust, provenance, follow-ups |
 | `semantic_layer.yaml` format: one section per dataset (terms, metrics, joins); a dataset with no section has no terms | `semantic/schema.py` | planner, validator, checks, Data overview |
-| Audit event model (RC-09 fields, append-only, versioned) | `audit/events.py` | every pipeline step, history, replay, evaluation |
+| Audit event model (RC-09 fields, append-only, versioned; v2 per [ADR 0001](adr/0001-audit-events-v2.md)) | `audit/events.py` | every pipeline step, history, replay, evaluation |
 | LLM provider interface: `complete_json(prompt, schema) → dict` | `llm/provider.py` | ambiguity, planner, eval |
 | Policy versions: risk policy, trust policy, check registry (shape only; adding or changing a check within scope bumps the registry version, CLAUDE.md §8) | `pipeline/risk.py`, `trust.py` | verification support, audit record |
 
