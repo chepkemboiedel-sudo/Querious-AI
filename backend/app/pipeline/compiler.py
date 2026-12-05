@@ -18,7 +18,10 @@ running the SQL is the executor's job (TMP-12).
   compiler without the validator. Otherwise :class:`CompileError` is raised.
 - **Terms.** A semantic-layer term compiles to its declared join plus its filter, with a
   distinct count: ``COUNT(DISTINCT col) FILTER (WHERE ...)``. No subquery. The filter is
-  on the aggregate, so it does not change the other measures in the same query.
+  on the aggregate, not in ``WHERE``. The term's join, though, applies to the whole query,
+  so when the plan did not ask for that join itself, a term may only sit next to other
+  terms: next to an aggregate or a metric the join would repeat or drop rows and change
+  that number, so the plan is refused with :class:`CompileError` (fails honestly, OQ-02).
 - **Relative dates.** Resolved to absolute dates before compiling, from ``today``. "The
   last N units" is the inclusive range from ``today`` minus N units (clamped to the month's
   last day for months, quarters and years) to ``today``. The dates used are returned in
@@ -272,6 +275,7 @@ class _Builder:
                         "in the active dataset's semantic layer."
                     )
                 if join.name not in names:
+                    self._refuse_measures_changed_by(term.name, join.name)
                     names.append(join.name)
         for name in names:
             if name not in self.validated.joins:
@@ -279,6 +283,16 @@ class _Builder:
                     f"The join '{name}' was not part of the validated plan, so it cannot be compiled."
                 )
         return [self._declared_join(name) for name in names]
+
+    def _refuse_measures_changed_by(self, term: str, join: str) -> None:
+        # A term brings its join into the whole query. Next to an aggregate or a metric that
+        # join would repeat rows (fan-out) and drop unmatched ones, so that number would be
+        # wrong with no error. Fail honestly instead (OQ-02, H5).
+        if any(not isinstance(m, TermMeasure) for m in self.plan.aggregations):
+            raise CompileError(
+                f"The term '{term}' needs the join '{join}', which would change the other "
+                "measures in this plan. Ask for the term on its own, or add the join to the plan."
+            )
 
     def _from_and_joins(self, select: exp.Select) -> exp.Select:
         select = select.from_(_table(self.plan.source_table), copy=False)

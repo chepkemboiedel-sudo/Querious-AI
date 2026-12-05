@@ -216,14 +216,47 @@ def test_term_is_a_declared_join_plus_filter_with_a_distinct_count(layer) -> Non
     assert [r.source for r in compiled.resolved_dates] == ["term 'active customer'"]
 
 
-def test_term_filter_does_not_change_other_measures(layer) -> None:
+CUSTOMER_ID = {"table": "customers", "column": "customer_id"}
+
+
+@pytest.mark.parametrize("other", [
+    {"kind": "aggregate", "function": "count", "alias": "customers"},
+    {"kind": "aggregate", "function": "count_distinct", "column": CUSTOMER_ID, "alias": "customers"},
+    {"kind": "metric", "name": "total order amount", "alias": "total"},
+])
+def test_term_whose_join_would_change_other_measures_is_refused(other, layer) -> None:
+    # The term's join applies to the whole query: COUNT(*) over customers would count
+    # orders (fan-out) and customers without orders would drop out. Refused, not wrong.
     data = {"ir_version": 1, "source_table": "customers",
-            "aggregations": [{"kind": "term", "name": "active customer", "alias": "active"},
-                             {"kind": "aggregate", "function": "count_distinct",
-                              "column": {"table": "customers", "column": "customer_id"},
-                              "alias": "ordering customers"}]}
-    tree = sqlglot.parse_one(compile_dict(data, layer).sql, read="duckdb")
-    assert tree.args.get("where") is None
+            "aggregations": [{"kind": "term", "name": "active customer", "alias": "active"}, other]}
+    if other["kind"] == "metric":
+        data["source_table"] = "orders"
+    with pytest.raises(CompileError, match="would change the other measures"):
+        compile_dict(data, layer)
+
+
+def test_term_with_the_join_in_the_plan_or_only_terms_compiles(layer) -> None:
+    only_terms = {"ir_version": 1, "source_table": "customers", "group_by": [CITY],
+                  "aggregations": [{"kind": "term", "name": "active customer", "alias": "active"}]}
+    tree = sqlglot.parse_one(compile_dict(only_terms, layer).sql, read="duckdb")
+    assert tree.args.get("where") is None  # the term's filter is on its own aggregate
+    joined = dict(only_terms, joins=["orders_to_customers"], group_by=[],
+                  aggregations=only_terms["aggregations"]
+                  + [{"kind": "aggregate", "function": "count", "alias": "order rows"}])
+    assert "INNER JOIN" in compile_dict(joined, layer).sql
+
+
+def test_refused_mixed_plan_would_have_given_a_wrong_number() -> None:
+    # Why the refusal matters, on the real sample: the join changes the customer count.
+    loader.load_sample()
+    connection = executor.connect_read_only()
+    try:
+        alone = connection.execute('SELECT COUNT(*) FROM "customers"').fetchone()[0]
+        joined = connection.execute('SELECT COUNT(*) FROM "customers" INNER JOIN "orders" '
+                                    'ON "orders"."customer_id" = "customers"."customer_id"').fetchone()[0]
+    finally:
+        connection.close()
+    assert alone != joined
 
 
 # --- relative dates ----------------------------------------------------------------------
