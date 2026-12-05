@@ -48,6 +48,36 @@ def test_h13_model_sdk_outside_llm_is_caught(tmp_path: Path, rel: str, source: s
     assert rules(tmp_path) == ["H13"]
 
 
+# OD-1 interim provider (Issue #14): both Gemini SDKs, google-genai (module google.genai)
+# and google-generativeai (module google.generativeai), count as model SDKs.
+GEMINI_IMPORTS = [
+    "from google import genai\n",
+    "import google.genai\n",
+    "from google.genai import types\n",
+    "from google import generativeai as genai\n",
+    "import google.generativeai\n",
+    "import importlib\nimportlib.import_module('google.genai')\n",
+]
+
+
+@pytest.mark.parametrize("source", GEMINI_IMPORTS)
+def test_h13_gemini_sdk_outside_llm_is_caught(tmp_path: Path, source: str) -> None:
+    plant(tmp_path, "backend/app/pipeline/planner.py", source)
+    assert rules(tmp_path) == ["H13"]
+
+
+@pytest.mark.parametrize("source", GEMINI_IMPORTS)
+def test_h13_gemini_sdk_inside_llm_is_allowed(tmp_path: Path, source: str) -> None:
+    plant(tmp_path, "backend/app/llm/gemini_provider.py", source)
+    assert rules(tmp_path) == []
+
+
+@pytest.mark.parametrize("package", ["@google/genai", "@google/generative-ai"])
+def test_h13_gemini_sdk_in_frontend_is_caught(tmp_path: Path, package: str) -> None:
+    plant(tmp_path, "frontend/package.json", json.dumps({"dependencies": {package: "^1.0.0"}}))
+    assert rules(tmp_path) == ["H13"]
+
+
 def test_h13_model_sdk_inside_llm_is_allowed(tmp_path: Path) -> None:
     plant(tmp_path, "backend/app/llm/anthropic_provider.py", "import anthropic\n")
     assert rules(tmp_path) == []

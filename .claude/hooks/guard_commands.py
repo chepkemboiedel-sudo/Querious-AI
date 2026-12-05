@@ -13,10 +13,12 @@ Part A - every session (lead and subagents), always enforced:
         tells the owner to run it themselves with "!"; "ask" did not prompt in testing).
 
 Part B - only when agent_type == "test-evidence-runner": a Bash allowlist of the
-CLAUDE.md section 4 test/build commands, py -3.12/node/npm --version, and read-only
-git status/diff/log.
+CLAUDE.md section 4 test/build commands (including the import scan, from the repo
+root only), py -3.12/node/npm --version, and read-only git status/diff/log.
+.claude/agents/test-evidence-runner.md lists exactly the same commands.
 RUNNER_MODE "log" records would-be blocks in guard.log and blocks nothing;
-"enforce" denies them. Only the owner decides when to switch.
+"enforce" denies them. Every runner call is logged in both modes.
+Only the owner decides when to switch.
 
 Self-test: py -3.12 -B -m unittest discover -s .claude/hooks -v
 """
@@ -31,7 +33,7 @@ import sys
 from pathlib import Path
 
 RUNNER_AGENT = "test-evidence-runner"
-RUNNER_MODE = "log"  # "log" or "enforce". Switch only on the owner's instruction.
+RUNNER_MODE = "enforce"  # "log" or "enforce". Switch only on the owner's instruction.
 LOG_PATH = Path(__file__).resolve().parent / "guard.log"
 
 DENY = "deny"
@@ -54,6 +56,7 @@ TEST_PATH = re.compile(r"[\w./-]+(::[\w\[\].,=-]+)*")
 CD_TARGETS = {"backend", "frontend", "./backend", "./frontend"}
 GIT_READ_ONLY = {"status", "diff", "log"}
 VERSION_CHECKS = (["py", "-3.12", "--version"], ["node", "--version"], ["npm", "--version"])
+IMPORT_SCAN = ["py", "-3.12", "backend/scripts/import_scan.py"]  # repo root only, no cd
 
 
 # ---------------------------------------------------------------- parsing
@@ -252,20 +255,35 @@ def runner_violation(command: str) -> str | None:
     segs, ops = segments(tokenize(command))
     if not segs:
         return "empty command"
+    cd_target = None
     if ops:
         first = segs[0]
         if not (ops == ["&&"] and len(segs) == 2 and len(first) == 2
                 and first[0] == "cd" and first[1].rstrip("/") in CD_TARGETS):
             return "only 'cd backend|frontend && <allowed command>' may be chained; no ;, |, redirects"
+        cd_target = first[1].rstrip("/").removeprefix("./")
         segs = segs[1:]
     seg = segs[0]
-    if seg in VERSION_CHECKS:
-        return None
+
+    # Backend tests: after 'cd backend &&', or bare (shell already in backend/).
+    pytest_args = None
     if seg[0] in VENV_PYTHON and seg[1:3] == ["-m", "pytest"]:
-        return pytest_violation(seg[3:])
-    if seg[0] == "pytest":
-        return pytest_violation(seg[1:])
+        pytest_args = seg[3:]
+    elif seg[0] == "pytest":
+        pytest_args = seg[1:]
+    if pytest_args is not None:
+        if cd_target not in (None, "backend"):
+            return "pytest runs only after 'cd backend &&'"
+        return pytest_violation(pytest_args)
+    # Frontend: after 'cd frontend &&', or bare (shell already in frontend/).
     if seg in (["npm", "test"], ["npm", "run", "build"]):
+        if cd_target not in (None, "frontend"):
+            return f"{' '.join(seg)} runs only after 'cd frontend &&'"
+        return None
+    # Everything else runs as typed, with no cd prefix.
+    if cd_target is not None:
+        return f"'cd {cd_target} &&' is allowed only before pytest or npm test/build"
+    if seg == IMPORT_SCAN or seg in VERSION_CHECKS:
         return None
     if seg[0] == "git" and len(seg) >= 2 and seg[1] in GIT_READ_ONLY:
         for a in seg[2:]:
@@ -317,6 +335,7 @@ def decide(payload: dict) -> tuple[str | None, str, dict | None]:
             log["verdict"], log["reason"] = result[0], result[1]
         elif violation and RUNNER_MODE == "enforce":
             result = (DENY, f"test-evidence-runner allowlist: {violation}")
+            log["verdict"] = "blocked"
     elif agent_id and not agent_type:
         log = {"agent_type": None, "agent_id": agent_id, "tool": tool, "command": command,
                "cwd": payload.get("cwd"), "verdict": "diagnostic",

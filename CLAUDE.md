@@ -129,7 +129,7 @@ A PR into `dev` is done when:
 
 **Stop and ask before you:**
 - change or work around any hard rule (H1–H14), or a 🔒 contract (IR, semantic-layer format, audit-event format, provider interface, policy versions (risk policy, trust policy, check registry));
-- decide an open decision: OD-1 model, OD-3 gold set and labels, OD-5 check thresholds;
+- decide an open decision: OD-1 final model choice (interim provider: Gemini, POLICY §7), OD-3 gold set and labels, OD-5 check thresholds;
 - go beyond the Issue's scope, or proceed when its acceptance criteria are unclear or contradict the SDD, POLICY or ARCHITECTURE;
 - change a UX flow or screen in a way that differs from the prototype or SDD;
 - do anything security-related: secrets, API-key handling, CI secrets, repository settings, rulesets, or `.github/` permissions (never change rulesets);
@@ -161,6 +161,6 @@ To be added in later steps. List each one here with a one-line purpose.
 - Hooks and shared settings (`.claude/settings.json`, `.claude/hooks/guard_commands.py`, run with `py -3.12`):
   - **Deny:** force-push; `gh pr create` without `--base dev`; PR base changes to `staging`/`main`; reading `.env`/`.env.*` (not `.env.example`).
   - **Deny, owner runs it with `!`:** `git reset --hard`, `git branch -D`, `git push --delete`, `git clean -f`. The block message gives the exact `! <command>`.
-  - **test-evidence-runner Bash allowlist:** log-only (`.claude/hooks/guard.log`) until the owner switches it to enforce.
+  - **test-evidence-runner Bash allowlist:** enforced. It denies any command outside the §4 test/build/scan commands that `.claude/agents/test-evidence-runner.md` lists, and logs every runner call to `.claude/hooks/guard.log`.
   - Self-test: `py -3.12 -B -m unittest discover -s .claude/hooks -v`.
 - Rules: `.claude/rules/` (none yet; backend/frontend rules follow #3)
