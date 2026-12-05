@@ -18,9 +18,13 @@ What a plan can say is fixed to the SDD 2.3 / OQ-02 list, and nothing else:
 
 There are no window functions, nested subqueries or free SQL (OD-2). Unknown fields are
 rejected, so an unsupported operation fails honestly instead of being dropped. No field
-carries SQL or an expression: names (tables, columns, aliases, joins, terms, metrics) are
-plain names that cannot contain quotes, semicolons, brackets, backslashes or SQL comment
-markers, and filter values are typed literals that the compiler always emits as literals.
+carries SQL or an expression. Names (tables, columns, aliases, joins, terms, metrics) are
+plain data: the validator accepts only names that exactly match a real column or a declared
+term, metric or join (TMP-10; H8, AR-6), and the compiler always quotes them as identifiers
+(TMP-11; H2, AR-1). So a name may contain any printable character a CSV header can have,
+such as ``Amount (USD)`` or ``Customer's ID`` (owner decision on #8, option b); only blank
+names, names over 128 characters and control characters are refused. Filter values are
+typed literals that the compiler always emits as literals, never objects or expressions.
 
 This module checks only the shape. Whether the names exist in the active dataset and the
 semantic layer is the validator's job (TMP-10). Relative dates stay relative here; the
@@ -28,8 +32,10 @@ absolute dates they resolve to are recorded in ``resolved`` before compiling
 (ARCHITECTURE.md Section 8, "Dates").
 
 Use :func:`parse_plan` / :func:`parse_plan_json` to read a plan: they raise
-:class:`PlanSchemaError`, whose ``issues`` name each field and its problem without
-repeating the input values (these errors are fed back to the planner, H4 / TMP-19).
+:class:`PlanSchemaError`, whose ``issues`` name each field and its problem. The
+messages are built without the input values (``include_input=False``), so they carry no row
+values and can be fed back to the planner (H4 / TMP-19); a few pydantic messages may still
+echo text the model itself wrote, such as an unknown ``kind`` tag.
 """
 
 from __future__ import annotations
@@ -54,34 +60,24 @@ from pydantic import (
 
 IR_VERSION = 1
 
-# --- names: never SQL --------------------------------------------------------------------
-# Column names come from CSV headers, so spaces and most punctuation must stay allowed.
-# Anything that could open a string, an identifier quote, a statement, a call or a comment
-# is refused.
-_FORBIDDEN_SEQUENCES = ("--", "/*", "*/")
+# --- names: plain data ------------------------------------------------------------------
+# Column names come from CSV headers, so any printable character must stay allowed (owner
+# decision on #8, option b). Safety comes from exact matching (TMP-10) and identifier
+# quoting (TMP-11), not from the character set. Control characters (C0, DEL, C1) and the
+# Unicode line and paragraph separators are refused.
+_NAME_PROBLEM = "a name cannot contain control characters or line breaks"
 
 
-_NAME_PROBLEM = (
-    "a name cannot contain quotes, semicolons, brackets, backslashes or control characters"
-)
-
-
-def _no_sql_sequences(value: str) -> str:
-    for sequence in _FORBIDDEN_SEQUENCES:
-        if sequence in value:
-            raise ValueError(f"a name cannot contain '{sequence}'")
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("a name cannot be blank")
     return value
 
 
 Name = Annotated[
     str,
-    StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-        max_length=128,
-        pattern=r"^[^;'\"`()\[\]\\\x00-\x1f\x7f]+$",
-    ),
-    AfterValidator(_no_sql_sequences),
+    StringConstraints(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f\x7f-\x9f\u2028\u2029]+$"),
+    AfterValidator(_not_blank),
 ]
 
 # A literal value in a filter. Strict, so "5" stays a string and true stays a boolean.

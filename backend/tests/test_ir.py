@@ -10,6 +10,7 @@ import pytest
 
 from app.pipeline.ir import (
     IR_VERSION,
+    ColumnRef,
     PlanSchemaError,
     QueryPlan,
     parse_plan,
@@ -155,30 +156,57 @@ def test_unsupported_operations_are_rejected(data, field) -> None:
     assert field in [f for f, _ in _issues(data)]
 
 
+# Owner decision on #8 (option b): names are plain data. A name that looks like SQL is kept
+# exactly as written, in its name field, and becomes nothing else. Rejecting it is the job of
+# exact matching in the validator (TMP-10) and identifier quoting in the compiler (TMP-11).
+SQL_LOOKING_NAMES = [
+    "orders; DROP TABLE orders",
+    "(SELECT * FROM customers)",
+    "amount) FROM orders --",
+    'amount" , "secret',
+    "amount /* hidden */",
+    "sum(amount)",
+    "orders_to_customers' OR '1'='1",
+]
+
+
+@pytest.mark.parametrize("name", SQL_LOOKING_NAMES)
+def test_sql_looking_names_stay_plain_data(name: str) -> None:
+    data = plan(
+        source_table=name,
+        columns=[{"table": name, "column": name}],
+        joins=[name],
+        aggregations=[{"kind": "term", "name": name, "alias": name}],
+    )
+    parsed = parse_plan(data)
+    assert parsed.source_table == name
+    assert parsed.columns[0] == ColumnRef(table=name, column=name)
+    assert parsed.joins == [name]
+    assert parsed.aggregations[0].name == name and parsed.aggregations[0].alias == name
+    assert parse_plan_json(plan_to_json(parsed)) == parsed  # unchanged, not split or rewritten
+
+
 @pytest.mark.parametrize("data, field", [
-    (plan(source_table="orders; DROP TABLE orders"), "source_table"),
-    (plan(source_table="(SELECT * FROM customers)"), "source_table"),
-    (plan(columns=[{"table": "orders", "column": "amount) FROM orders --"}]), "columns.0.column"),
-    (plan(columns=[{"table": "orders", "column": 'amount" , "secret'}]), "columns.0.column"),
-    (plan(columns=[{"table": "orders", "column": "amount /* hidden */"}]), "columns.0.column"),
-    (plan(columns=[{"table": "orders", "column": "sum(amount)"}]), "columns.0.column"),
-    (plan(joins=["orders_to_customers' OR '1'='1"]), "joins.0"),
-    (plan(columns=[], aggregations=[{"kind": "aggregate", "function": "sum", "column": AMOUNT,
-                                      "alias": "x`; DELETE FROM orders; --"}]),
-     "aggregations.0.alias"),
-    (plan(columns=[], aggregations=[{"kind": "term", "name": "active customer -- or all",
-                                      "alias": "a"}]), "aggregations.0.name"),
+    (plan(columns=[{"table": "orders", "column": "amount\nDESC"}]), "columns.0.column"),
+    (plan(columns=[{"table": "orders", "column": "amount\x00"}]), "columns.0.column"),
+    (plan(columns=[{"table": "orders", "column": "amount\x85"}]), "columns.0.column"),
+    (plan(columns=[{"table": "orders", "column": "amount\u2028x"}]), "columns.0.column"),
+    (plan(joins=["\t"]), "joins.0"),
+    (plan(source_table="   "), "source_table"),
+    (plan(source_table=""), "source_table"),
+    (plan(source_table="x" * 129), "source_table"),
     (plan(order_by=[{"column": {"table": "orders", "column": "amount\nDESC"}}]),
      "order_by.0.column.column"),
 ])
-def test_sql_bearing_names_are_rejected(data, field) -> None:
+def test_blank_overlong_and_control_character_names_are_rejected(data, field) -> None:
     assert field in [f for f, _ in _issues(data)]
 
 
-def test_names_with_spaces_and_punctuation_from_csv_headers_are_allowed() -> None:
-    parsed = parse_plan(plan(columns=[{"table": "sales_2025", "column": "Order Date"},
-                                      {"table": "sales_2025", "column": "Unit price, $"}]))
-    assert parsed.columns[1].column == "Unit price, $"
+def test_names_from_csv_headers_are_kept_exactly() -> None:
+    headers = ["Order Date", "Unit price, $", "Amount (USD)", "Customer's ID", "Size [cm]",
+               " padded ", "Ünïcode naïve"]
+    parsed = parse_plan(plan(columns=[{"table": "sales_2025", "column": h} for h in headers]))
+    assert [c.column for c in parsed.columns] == headers
 
 
 def test_filter_values_are_typed_literals_not_expressions() -> None:
