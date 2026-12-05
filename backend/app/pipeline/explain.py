@@ -83,12 +83,22 @@ class Summary:
     message: str | None  # the "no rows matched" or failure message, or the cut-off note
 
 
-def _nothing_counted(measure: Any, value: Any) -> bool:
-    """No value, or a count of zero: what an ungrouped aggregate gives when no rows matched."""
+_COUNTS = ("count", "count_distinct")
+
+
+def _nothing_counted(measure: Any, value: Any, metrics: dict) -> bool:
+    """No value, or a count of zero: what an ungrouped aggregate gives when no rows matched.
+
+    Only counts qualify: a sum, average, minimum or maximum of 0 is a real value.
+    """
     if value is None:
         return True
-    counts = isinstance(measure, (TermMeasure, MetricMeasure)) or (
-        isinstance(measure, AggregateMeasure) and measure.function in ("count", "count_distinct"))
+    if isinstance(measure, TermMeasure):
+        counts = True
+    elif isinstance(measure, MetricMeasure):
+        counts = metrics[measure.name].aggregation in _COUNTS
+    else:
+        counts = measure.function in _COUNTS
     return counts and value == 0 and not isinstance(value, bool)
 
 
@@ -308,7 +318,7 @@ class _Explainer:
 
         if not grouped:
             row = result.rows[0]
-            if all(_nothing_counted(m, row[i]) for i, m in measures):
+            if all(_nothing_counted(m, row[i], self.validated.metrics) for i, m in measures):
                 # Aggregates over no matching rows still give one row of empties (P-8).
                 return Summary("empty", None, None, NO_ROWS_MESSAGE)
             parts = [f"{m.alias} is {format_value(row[i])}" for i, m in measures]

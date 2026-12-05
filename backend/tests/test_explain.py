@@ -217,6 +217,35 @@ def test_an_empty_result_says_no_rows_matched_and_gives_no_number(sample) -> Non
     assert "no rows matched" in NO_ROWS_MESSAGE.lower() and not DIGIT.search(NO_ROWS_MESSAGE)
 
 
+def test_a_metric_that_sums_to_zero_is_a_value_not_an_empty_result(tmp_path) -> None:
+    # Review finding: only counts can signal "no rows matched"; a sum of 0 is a real number.
+    from app.semantic.loader import load_section
+    from test_validator import REPO_LAYER, SAMPLE_SCHEMA, SAMPLE_TABLES
+    path = tmp_path / "semantic_layer.yaml"
+    path.write_text(REPO_LAYER.read_text(encoding="utf-8") + """
+    metrics:
+      - name: total order amount
+        description: The sum of the amount of every order.
+        aggregation: sum
+        column: orders.amount
+      - name: order count
+        description: The number of orders.
+        aggregation: count
+        column: orders.order_id
+""", encoding="utf-8")
+    layer = load_section("sample", SAMPLE_SCHEMA, path)
+
+    def run(name: str, value):
+        v = validate_plan({"ir_version": 1, "source_table": "orders",
+                           "aggregations": [{"kind": "metric", "name": name, "alias": "m"}]},
+                          SAMPLE_TABLES, layer)
+        return summarize(v, compile_plan(v, layer, today=TODAY), result(["m"], [(value,)]))
+
+    zero_sum = run("total order amount", 0.0)
+    assert (zero_sum.status, zero_sum.headline) == ("answered", "m: 0.00")
+    assert run("order count", 0).status == "empty"
+
+
 def test_a_grouped_query_with_no_matching_rows_is_empty(sample) -> None:
     plan = dict(SAMPLE_PLANS["top categories"],
                 filters=[{"kind": "compare", "column": O("status"), "op": "=", "value": "no such status"}])
