@@ -1,0 +1,9 @@
+{
+  "ir_version": 1,
+  "source_table": "customers",
+  "columns": [{"table": "customers", "column": "city"}],
+  "group_by": [{"table": "customers", "column": "city"}],
+  "aggregations": [{"kind": "term", "name": "active customer", "alias": "active customers"}],
+  "order_by": [{"alias": "active customers", "direction": "desc"}],
+  "limit": 5
+}
