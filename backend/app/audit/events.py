@@ -13,6 +13,16 @@ the question as a whole, ``1``-``3`` for planning attempts), a UTC timestamp, an
 - ``error``: an error in one stage of an attempt (validation, database, ...);
 - ``check_result``: one result check and whether it passed.
 
+Version 2 (ADR 0001, Issue #23) adds, only as new types and fields with defaults:
+
+- ``question.dataset_fingerprint`` and ``plan_attempt.model`` / ``plan_attempt.prompt_version``;
+- ``compiled_query``: the SQL compiled from the validated plan, the plan with its relative
+  dates resolved, the dates used and the semantic-layer version;
+- ``execution``: what the run returned, as metadata only (column names, row count,
+  truncation, time). Row values are never stored in an event.
+
+Version-1 rows read back with the new fields at their defaults.
+
 **Extending.** A new event type is a new model added to :data:`AuditEvent`; a new field on
 an existing type must have a default. Old rows keep their ``schema_version`` and stay
 readable. A row whose type this code does not know, or that was written by a newer schema
@@ -40,7 +50,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
-EVENT_SCHEMA_VERSION = 1
+EVENT_SCHEMA_VERSION = 2
 
 # Same folder as the dataset (app.pipeline.storage). Read here directly because the audit
 # package does not import the pipeline (ARCHITECTURE Section 4).
@@ -69,6 +79,7 @@ class QuestionEvent(_EventBase):
 
     event_type: Literal["question"] = "question"
     question: Text
+    dataset_fingerprint: str | None = None  # v2
 
 
 class PlanAttemptEvent(_EventBase):
@@ -76,6 +87,8 @@ class PlanAttemptEvent(_EventBase):
 
     event_type: Literal["plan_attempt"] = "plan_attempt"
     plan: dict[str, Any] | None = None
+    model: str | None = None           # v2: the model identifier (RC-09, POLICY E-3)
+    prompt_version: str | None = None  # v2
 
 
 class ErrorEvent(_EventBase):
@@ -95,12 +108,37 @@ class CheckResultEvent(_EventBase):
     detail: str | None = None
 
 
+class CompiledQueryEvent(_EventBase):
+    """v2: the ``SELECT`` compiled from the validated plan, and what it was compiled from."""
+
+    event_type: Literal["compiled_query"] = "compiled_query"
+    sql: Text
+    plan: dict[str, Any]  # the validated plan with relative dates resolved
+    today: str
+    resolved_dates: list[dict[str, Any]] = Field(default_factory=list)
+    semantic_version: str | None = None
+
+
+class ExecutionEvent(_EventBase):
+    """v2: what the run returned, as metadata only. Never row values (H4, POLICY D-1)."""
+
+    event_type: Literal["execution"] = "execution"
+    columns: list[str] = Field(default_factory=list)
+    row_count: int = Field(ge=0)
+    truncated: bool
+    elapsed_ms: int = Field(ge=0)
+
+
+Event = Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent, CompiledQueryEvent,
+              ExecutionEvent]
+
 AuditEvent = Annotated[
-    Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent],
+    Event,
     Field(discriminator="event_type"),
 ]
 _EVENT_ADAPTER: TypeAdapter[Any] = TypeAdapter(AuditEvent)
-KNOWN_EVENT_TYPES = frozenset({"question", "plan_attempt", "error", "check_result"})
+KNOWN_EVENT_TYPES = frozenset({"question", "plan_attempt", "error", "check_result", "compiled_query",
+                               "execution"})
 
 
 class UnknownEvent(BaseModel):
@@ -122,7 +160,7 @@ class StoredEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     sequence: int
-    event: Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent, UnknownEvent]
+    event: Union[Event, UnknownEvent]
 
 
 _SCHEMA = """
@@ -177,7 +215,7 @@ class AuditStore:
         finally:
             connection.close()
 
-    def append(self, event: QuestionEvent | PlanAttemptEvent | ErrorEvent | CheckResultEvent) -> StoredEvent:
+    def append(self, event: Event) -> StoredEvent:
         """Write one event at the end of the log and return it with its sequence number."""
         event = _EVENT_ADAPTER.validate_python(event.model_dump())  # re-check before writing
         data = event.model_dump(mode="json", exclude=set(_COMMON))
