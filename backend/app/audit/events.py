@@ -1,0 +1,239 @@
+"""The audit event model and its append-only SQLite store 🔒 (ARCHITECTURE.md Section 5; RC-09, RC-22, DD-10, H10).
+
+Every pipeline step records what happened as an event. History, provenance and the
+correction replay are later read back from these events, never reconstructed by a model
+(H10, AR-7).
+
+**Events.** Each event has a ``question_id``, an ``attempt`` number (``0`` for events about
+the question as a whole, ``1``-``3`` for planning attempts), a UTC timestamp, an
+``event_type`` and the ``schema_version`` it was written with. The base types are:
+
+- ``question``: the question that was asked;
+- ``plan_attempt``: the plan drafted in one attempt;
+- ``error``: an error in one stage of an attempt (validation, database, ...);
+- ``check_result``: one result check and whether it passed.
+
+**Extending.** A new event type is a new model added to :data:`AuditEvent`; a new field on
+an existing type must have a default. Old rows keep their ``schema_version`` and stay
+readable. A row whose type this code does not know, or that was written by a newer schema
+version, is read back as :class:`UnknownEvent` with its data kept, never dropped or rejected. Not every RC-09 field is here yet (TMP-28).
+
+**Append-only.** :class:`AuditStore` has only :meth:`~AuditStore.append` and the read
+methods. The SQLite table also has triggers that abort any ``UPDATE`` or ``DELETE``.
+History is kept until the user deletes the file (POLICY D-4).
+
+**Local.** The store is one SQLite file, ``audit.sqlite``, in the local data folder
+(``data/``, or ``QUERIOUS_DATA_DIR``), which is not committed (H12, AR-9). ``app.audit`` is
+the only package that opens SQLite (ARCHITECTURE Section 4).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated, Any, Literal, Union
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
+
+EVENT_SCHEMA_VERSION = 1
+
+# Same folder as the dataset (app.pipeline.storage). Read here directly because the audit
+# package does not import the pipeline (ARCHITECTURE Section 4).
+DATA_DIR_ENV = "QUERIOUS_DATA_DIR"
+AUDIT_DB_NAME = "audit.sqlite"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+Text = Annotated[str, StringConstraints(min_length=1)]
+
+
+def _utc_now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+class _EventBase(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: int = Field(default=EVENT_SCHEMA_VERSION, ge=1)
+    question_id: Text
+    attempt: int = Field(default=0, ge=0)
+    timestamp: AwareDatetime = Field(default_factory=_utc_now)
+
+
+class QuestionEvent(_EventBase):
+    """A question was asked."""
+
+    event_type: Literal["question"] = "question"
+    question: Text
+
+
+class PlanAttemptEvent(_EventBase):
+    """The plan drafted in one attempt, as JSON (the IR, ``app.pipeline.ir``)."""
+
+    event_type: Literal["plan_attempt"] = "plan_attempt"
+    plan: dict[str, Any] | None = None
+
+
+class ErrorEvent(_EventBase):
+    """An error in one stage of an attempt: a validation error, a database error, ..."""
+
+    event_type: Literal["error"] = "error"
+    stage: Text
+    message: Text
+
+
+class CheckResultEvent(_EventBase):
+    """One result check and whether it passed."""
+
+    event_type: Literal["check_result"] = "check_result"
+    check: Text
+    passed: bool
+    detail: str | None = None
+
+
+AuditEvent = Annotated[
+    Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent],
+    Field(discriminator="event_type"),
+]
+_EVENT_ADAPTER: TypeAdapter[Any] = TypeAdapter(AuditEvent)
+KNOWN_EVENT_TYPES = frozenset({"question", "plan_attempt", "error", "check_result"})
+
+
+class UnknownEvent(BaseModel):
+    """A stored event whose type this version does not know. Its data is kept as stored."""
+
+    model_config = ConfigDict(frozen=True)
+
+    schema_version: int
+    question_id: str
+    attempt: int
+    timestamp: dt.datetime
+    event_type: str
+    data: dict[str, Any]
+
+
+class StoredEvent(BaseModel):
+    """An event as read back: its position in the log, and the event."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sequence: int
+    event: Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent, UnknownEvent]
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS audit_events (
+    sequence       INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id    TEXT    NOT NULL,
+    attempt        INTEGER NOT NULL,
+    event_type     TEXT    NOT NULL,
+    schema_version INTEGER NOT NULL,
+    timestamp      TEXT    NOT NULL,
+    data           TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS audit_events_question ON audit_events (question_id, sequence);
+CREATE TRIGGER IF NOT EXISTS audit_events_no_update BEFORE UPDATE ON audit_events
+BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_events_no_delete BEFORE DELETE ON audit_events
+BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
+-- A REPLACE conflict deletes the old row without firing the delete trigger, so an insert
+-- may never reuse a sequence number that is already written.
+CREATE TRIGGER IF NOT EXISTS audit_events_no_replace BEFORE INSERT ON audit_events
+WHEN NEW.sequence IS NOT NULL AND EXISTS (SELECT 1 FROM audit_events WHERE sequence = NEW.sequence)
+BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
+"""
+
+_COMMON = ("schema_version", "question_id", "attempt", "timestamp", "event_type")
+
+
+def default_audit_path() -> Path:
+    """``<data folder>/audit.sqlite``. Read on every call, so a changed env var takes effect."""
+    configured = os.environ.get(DATA_DIR_ENV)
+    folder = Path(configured) if configured else _REPO_ROOT / "data"
+    return folder / AUDIT_DB_NAME
+
+
+class AuditStore:
+    """Append and read audit events. There is no update and no delete."""
+
+    def __init__(self, path: Path | str | None = None):
+        self._path = Path(path) if path is not None else default_audit_path()
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self._path)
+        try:
+            connection.executescript(_SCHEMA)
+            yield connection
+        finally:
+            connection.close()
+
+    def append(self, event: QuestionEvent | PlanAttemptEvent | ErrorEvent | CheckResultEvent) -> StoredEvent:
+        """Write one event at the end of the log and return it with its sequence number."""
+        event = _EVENT_ADAPTER.validate_python(event.model_dump())  # re-check before writing
+        data = event.model_dump(mode="json", exclude=set(_COMMON))
+        timestamp = event.timestamp
+        with self._connect() as connection, connection:
+            cursor = connection.execute(
+                "INSERT INTO audit_events (question_id, attempt, event_type, schema_version, timestamp, data)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    event.question_id,
+                    event.attempt,
+                    event.event_type,
+                    event.schema_version,
+                    timestamp.astimezone(dt.timezone.utc).isoformat(),
+                    json.dumps(data, sort_keys=True),
+                ),
+            )
+            sequence = cursor.lastrowid
+        return StoredEvent(sequence=sequence, event=event)
+
+    def read(self, question_id: str, attempt: int | None = None) -> list[StoredEvent]:
+        """Every event of one question (or of one of its attempts), in the order it was written."""
+        if attempt is None:
+            return self._select("WHERE question_id = ?", (question_id,))
+        return self._select("WHERE question_id = ? AND attempt = ?", (question_id, attempt))
+
+    def read_all(self) -> list[StoredEvent]:
+        """Every event, in the order it was written."""
+        return self._select("", ())
+
+    def _select(self, where: str, params: tuple[Any, ...]) -> list[StoredEvent]:
+        if not self._path.exists():
+            return []
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT sequence, question_id, attempt, event_type, schema_version, timestamp, data"
+                f" FROM audit_events {where} ORDER BY sequence",
+                params,
+            ).fetchall()
+        return [_row_to_event(row) for row in rows]
+
+
+def _row_to_event(row: tuple[Any, ...]) -> StoredEvent:
+    sequence, question_id, attempt, event_type, schema_version, timestamp, data = row
+    common = {
+        "schema_version": schema_version,
+        "question_id": question_id,
+        "attempt": attempt,
+        "timestamp": dt.datetime.fromisoformat(timestamp),
+        "event_type": event_type,
+    }
+    payload = json.loads(data)
+    # A row written by a newer schema version may carry fields this code does not know,
+    # so it is kept as stored instead of being rejected.
+    if event_type in KNOWN_EVENT_TYPES and schema_version <= EVENT_SCHEMA_VERSION:
+        event = _EVENT_ADAPTER.validate_python({**payload, **common})
+    else:
+        event = UnknownEvent(**common, data=payload)
+    return StoredEvent(sequence=sequence, event=event)
