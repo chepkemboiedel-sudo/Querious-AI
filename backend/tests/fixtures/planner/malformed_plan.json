@@ -1,0 +1,6 @@
+{
+  "ir_version": 1,
+  "source_table": "orders",
+  "aggregations": [{"kind": "aggregate", "function": "median", "column": {"table": "orders", "column": "amount"}, "alias": "m"}],
+  "limit": 0
+}
