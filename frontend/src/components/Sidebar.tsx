@@ -1,20 +1,24 @@
 import type { Dataset } from "../api";
 import { datasetMeta } from "../format";
 
+export type NavTarget = "ask" | "overview";
+
 interface Props {
   dataset: Dataset;
+  current: NavTarget;
+  onNavigate: (target: NavTarget) => void;
   onChangeDataset: () => void;
 }
 
-/** Screens that exist so far. Ask (TMP-15a) and History come in later Issues. */
+/** Screens that exist so far. History comes in a later Issue. */
 const NAV = [
-  { id: "ask", label: "Ask", built: false },
+  { id: "ask", label: "Ask", built: true },
   { id: "overview", label: "Data overview", built: true },
   { id: "history", label: "History", built: false },
 ] as const;
 
 /** The navy sidebar, shown once a dataset is loaded (prototype screens 2–10). */
-export default function Sidebar({ dataset, onChangeDataset }: Props) {
+export default function Sidebar({ dataset, current, onNavigate, onChangeDataset }: Props) {
   return (
     <nav aria-label="Main" className="sidebar">
       <div className="brand">
@@ -37,9 +41,14 @@ export default function Sidebar({ dataset, onChangeDataset }: Props) {
         {NAV.map((item) =>
           item.built ? (
             <li key={item.id}>
-              <a href="#overview" className="nav-item" aria-current="page">
+              <button
+                type="button"
+                className="nav-item"
+                aria-current={current === item.id ? "page" : undefined}
+                onClick={() => onNavigate(item.id as NavTarget)}
+              >
                 {item.label}
-              </a>
+              </button>
             </li>
           ) : (
             <li key={item.id}>
