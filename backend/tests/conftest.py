@@ -26,3 +26,11 @@ def client() -> TestClient:
 
 def upload(client: TestClient, name: str, content: bytes):
     return client.post("/datasets/upload", files={"file": (name, content, "text/csv")})
+
+
+@pytest.fixture
+def execution_spy(monkeypatch: pytest.MonkeyPatch):
+    """Records every SQL execution and database connection; see ``execution_spy.py``."""
+    from execution_spy import ExecutionSpy
+
+    return ExecutionSpy().install(monkeypatch)

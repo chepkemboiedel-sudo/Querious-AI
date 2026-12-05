@@ -29,8 +29,10 @@ running the SQL is the executor's job (TMP-12).
   (its ``resolved`` fields), so they can be recorded.
 - **Determinism (RC-06, AR-10).** The output depends only on the plan, the section and
   ``today``: the same inputs give byte-identical SQL, in any process.
-- **Parse-back check (H3).** The generated SQL is parsed again with SQLGlot and refused if
-  it is not one read-only ``SELECT`` (:func:`check_read_only_select`).
+- **Parse-back check (H3).** The generated SQL is checked by the single safety gate,
+  :func:`app.pipeline.sql_gate.check_read_only_select`, and refused with
+  :class:`~app.pipeline.sql_gate.UnsafeSQLError` if it is not one read-only ``SELECT``.
+  The executor runs the same gate again before execution (TMP-12).
 
 Output columns, in order: the time bucket, the selected columns, any ``group_by`` column
 not already selected (so a grouped answer carries its group labels), then the measures.
@@ -44,9 +46,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
-from sqlglot.errors import SqlglotError
 
 from app.pipeline.ir import (
     AggregateMeasure,
@@ -60,20 +60,14 @@ from app.pipeline.ir import (
     RelativeDateFilter,
     TermMeasure,
 )
+from app.pipeline.sql_gate import DIALECT, UnsafeSQLError, check_read_only_select  # UnsafeSQLError: raised via the gate
 from app.pipeline.validator import ValidatedPlan, require_validated
 from app.semantic.loader import ActiveSemanticLayer
 from app.semantic.schema import Filter as StewardFilter
 from app.semantic.schema import Join, split_ref
 
-DIALECT = "duckdb"
-
-
 class CompileError(ValueError):
     """The plan cannot be compiled, or the result is not one read-only ``SELECT``."""
-
-
-class UnsafeSQLError(CompileError):
-    """SQL text is not exactly one read-only ``SELECT`` (H3)."""
 
 
 @dataclass(frozen=True)
@@ -124,42 +118,6 @@ def compile_plan(validated: object, semantic: ActiveSemanticLayer, *, today: dt.
         resolved_dates=tuple(builder.resolved),
         semantic_version=semantic.version,
     )
-
-
-# --- the parse-back check (H3) -----------------------------------------------------------
-
-_WRITE_OR_DDL: tuple[type[exp.Expression], ...] = (
-    exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Create, exp.Drop, exp.Alter,
-    exp.Into, exp.Copy, exp.Command, exp.Pragma, exp.Set, exp.Use, exp.Transaction,
-    exp.Commit, exp.Rollback, exp.TruncateTable, exp.Attach, exp.Detach, exp.LoadData,
-)
-
-
-def check_read_only_select(sql: str) -> None:
-    """Raise :class:`UnsafeSQLError` unless ``sql`` is exactly one read-only ``SELECT``.
-
-    Refused: empty input, text SQLGlot cannot parse, more than one statement, any statement
-    that is not a ``SELECT`` (DML, DDL, ``COPY``, ``PRAGMA``, ``SET`` ...), and a ``SELECT``
-    that contains a write, DDL or ``SELECT ... INTO``.
-    """
-    try:
-        statements = [s for s in sqlglot.parse(sql, read=DIALECT) if s is not None]
-    except SqlglotError:
-        raise UnsafeSQLError("The SQL could not be parsed, so it is not run.") from None
-    if len(statements) != 1:
-        raise UnsafeSQLError(
-            f"Exactly one statement may run; found {len(statements)}."
-        )
-    statement = statements[0]
-    if not isinstance(statement, exp.Select):
-        raise UnsafeSQLError(
-            f"Only a read-only SELECT may run; this is a {statement.key.upper()} statement."
-        )
-    for node in statement.walk():
-        if isinstance(node, _WRITE_OR_DDL):
-            raise UnsafeSQLError(
-                f"Only a read-only SELECT may run; it contains {node.key.upper()}."
-            )
 
 
 # --- building the SELECT -----------------------------------------------------------------
