@@ -34,7 +34,13 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.llm.provider import LLMProvider
+from app.llm import default_provider
+from app.llm.provider import LLMProvider, ProviderError
+
+# The planner is the pipeline module allowed to use app.llm (ARCHITECTURE Section 4), so the
+# rest of the pipeline and the API get the provider types and the default provider from here.
+__all__ = ["LLMProvider", "ProviderError", "default_provider", "plan_query", "build_prompt",
+           "strip_literals", "PlannerResult", "PlannerOutputError", "PROMPT_VERSION"]
 from app.pipeline.ir import PlanIssue, PlanSchemaError, QueryPlan, parse_plan, plan_json_schema
 from app.pipeline.schema_profile import TableProfile, llm_schema
 from app.pipeline.validator import PlanValidationError

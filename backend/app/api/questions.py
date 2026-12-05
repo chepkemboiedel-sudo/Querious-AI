@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Any
@@ -29,20 +28,15 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
 from app.audit.events import AuditStore
-from app.llm.gemini import GeminiProvider
-from app.llm.provider import LLMProvider
-from app.pipeline.question import Outcome, Stage, run_question
+from app.pipeline.question import Outcome, ProviderFactory, Stage, default_provider, run_question
 
 router = APIRouter(prefix="/questions", tags=["questions"])
 
 MAX_QUESTION_CHARS = 500
 
-ProviderFactory = Callable[[], LLMProvider]
-
-
 def get_provider_factory() -> ProviderFactory:
     """Gemini from the environment (OD-1). Tests override this with the mock provider (AR-11)."""
-    return GeminiProvider.from_env
+    return default_provider
 
 
 class QuestionIn(BaseModel):
@@ -58,6 +52,8 @@ class _Run:
 
 _runs: dict[str, _Run] = {}
 _lock = threading.Lock()
+# Runs stay in memory for the life of the local, single-user process (H12); the audit log is
+# the lasting record, so a restart losing them loses nothing that matters.
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="question")  # local, single-user
 
 

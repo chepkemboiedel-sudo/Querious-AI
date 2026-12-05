@@ -35,17 +35,21 @@ from app.audit.events import (
     PlanAttemptEvent,
     QuestionEvent,
 )
-from app.llm.provider import LLMProvider, ProviderError
 from app.pipeline import loader
 from app.pipeline.compiler import CompileError, CompiledQuery, compile_plan
 from app.pipeline.executor import NoActiveDatasetError, QueryError, QueryResult, run_select
 from app.pipeline.explain import explain_plan, summarize
-from app.pipeline.planner import PlannerOutputError, plan_query
+from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
 from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_plan
 
 Stage = Literal["understanding", "planning", "checking", "running"]
 STAGES: tuple[Stage, ...] = ("understanding", "planning", "checking", "running")
+
+__all__ = ["Answer", "Failure", "Outcome", "ProviderFactory", "REASONS", "RESULT_CHECKS", "STAGES",
+           "Stage", "default_provider", "run_question"]
+
+ProviderFactory = Callable[[], LLMProvider]
 
 ATTEMPT = 1  # one attempt only; the retry loop is TMP-19
 

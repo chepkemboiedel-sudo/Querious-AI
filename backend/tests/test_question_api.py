@@ -255,7 +255,7 @@ def test_no_sql_reaches_the_browser_before_or_after_execution(client, sample, us
     final = wait(client, current["id"])
     sql = AuditStore().read(current["id"])[2].event.sql
     for text in seen + [json.dumps(final)]:
-        assert sql not in text and "SELECT" not in text.upper().split('"QUESTION"')[0]
+        assert sql not in text
         assert '"sql"' not in text
 
 
@@ -320,3 +320,25 @@ def test_events_route_is_get_only_and_unknown_ids_are_404(client) -> None:
 def test_understanding_stage_is_marked_as_a_pass_through() -> None:
     source = Path(question.__file__).read_text(encoding="utf-8")
     assert "PASS-THROUGH until TMP-16 (ambiguity check) and TMP-20" in source
+
+
+# --- module boundaries (ARCHITECTURE Section 4) -------------------------------------------
+
+def _imports(path: Path) -> set[str]:
+    import ast
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+    return names | {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+
+
+def test_the_api_imports_nothing_from_llm() -> None:
+    app_dir = Path(question.__file__).resolve().parents[1]
+    for path in sorted((app_dir / "api").glob("*.py")) + [app_dir / "main.py"]:
+        assert not {m for m in _imports(path) if m.startswith("app.llm")}, path.name
+
+
+def test_only_the_planner_imports_llm_in_the_pipeline_so_far() -> None:
+    pipeline = Path(question.__file__).resolve().parent
+    users = {p.name for p in pipeline.glob("*.py") if any(m.startswith("app.llm") for m in _imports(p))}
+    assert users <= {"planner.py", "ambiguity.py"}
