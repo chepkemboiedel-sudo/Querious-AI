@@ -201,6 +201,9 @@ class PartB_Runner(unittest.TestCase):
         "./.venv/Scripts/python.exe -m pytest -q",
         "cd backend && .venv/Scripts/python.exe -m pytest -q",
         "cd backend && .venv/Scripts/python.exe -m pytest -v -x tests/test_health.py",
+        "cd ./backend/ && ./.venv/Scripts/python.exe -m pytest",
+        "cd backend && pytest -q",
+        "cd frontend/ && npm run build",
         ".venv/Scripts/python.exe -m pytest -k 'health and not slow' tests/test_health.py::test_ok",
         "pytest",
         "pytest -vv tests/test_api.py::test_load[small]",
@@ -214,8 +217,22 @@ class PartB_Runner(unittest.TestCase):
         "py -3.12 --version",
         "node --version",
         "npm --version",
+        "py -3.12 backend/scripts/import_scan.py",
     ]
     VIOLATIONS = [
+        "cd backend && py -3.12 backend/scripts/import_scan.py",
+        "cd frontend && .venv/Scripts/python.exe -m pytest",
+        "cd backend && npm test",
+        "cd backend && npm run build",
+        "cd backend && git status",
+        "cd frontend && node --version",
+        "py -3.12 backend/scripts/import_scan.py --root /tmp",
+        "py backend/scripts/import_scan.py",
+        "python backend/scripts/import_scan.py",
+        "py -3.12 backend\\scripts\\import_scan.py",
+        "py -3.12 backend/scripts/other.py",
+        "py -3.12 backend/scripts/import_scan.py && rm -rf x",
+        "py -3.12 backend/scripts/import_scan.py; echo x",
         "py --version",
         "py -3.12 --version --verbose",
         "python --version",
@@ -264,11 +281,16 @@ class PartB_Runner(unittest.TestCase):
                     self.assertEqual(log["verdict"], "would-block", log)
                     self.assertTrue(log["reason"])
 
+    def test_shipped_mode_is_enforce(self):
+        self.assertEqual(g.RUNNER_MODE, "enforce")
+
     def test_enforce_mode_denies(self):
         with mock.patch.object(g, "RUNNER_MODE", "enforce"):
             for cmd in self.VIOLATIONS:
                 with self.subTest(cmd=cmd):
-                    self.assertEqual(shell(cmd, agent_type=RUNNER)[0], g.DENY)
+                    decision, _, log = shell(cmd, agent_type=RUNNER)
+                    self.assertEqual(decision, g.DENY)
+                    self.assertEqual(log["verdict"], "blocked", log)
             for cmd in self.ALLOWED:
                 with self.subTest(cmd=cmd):
                     self.assertIsNone(shell(cmd, agent_type=RUNNER)[0])

@@ -97,7 +97,7 @@ The H-numbers match the hard rules in `CLAUDE.md`. Each rule has a test.
 | Frontend | React + TypeScript (Vite), Recharts | other UI frameworks, client-side SQL, any direct LLM call |
 | Backend | Python 3.12, FastAPI, Pydantic, SQLGlot | an ORM over the user's data, agent frameworks, tool-calling agents |
 | Data | DuckDB (one active dataset in a local file, read-only for questions), SQLite (audit) | hosted or cloud databases, writes to the dataset after loading, several datasets at once |
-| LLM | Anthropic Claude via `app/llm/` (model set in config, OQ-01) | a second provider called directly, fine-tuning |
+| LLM | The model-agnostic provider interface in `app/llm/`. Interim provider: Google Gemini (OD-1, Issue #14); key in `GEMINI_API_KEY`, model name from `QUERIOUS_LLM_MODEL` (OQ-01) | a second provider called directly, fine-tuning |
 | Tests | pytest, mocked provider, frozen fixtures | tests that need network access |
 
 ## 8. Decision log
@@ -130,7 +130,7 @@ The only outbound connection is the backend's HTTPS call to the LLM provider. No
 
 ## 10. Open architectural questions (do not guess)
 
-- **OQ-01 LLM model:** chosen by the owner after the gold-set comparison. The model name lives in config.
+- **OQ-01 LLM model:** interim provider Google Gemini (owner, Issue #14), behind the model-agnostic provider interface. The model name lives in config (`QUERIOUS_LLM_MODEL`) and the key in `GEMINI_API_KEY`. The final choice is made by the owner after the gold-set comparison.
 - **OQ-02 IR coverage:** fixed to the SDD 2.3 list. Anything else fails honestly; do not extend the IR.
 - **RISK-03 latency and cost:** if retries push questions past 20 s, report it. Do not remove checks to save time.
 

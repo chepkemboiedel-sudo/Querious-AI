@@ -85,7 +85,7 @@ Use these words in code, UI text and Issues, with these meanings.
 
 | ID | Decision | Status |
 |---|---|---|
-| OD-1 / OQ-01 | LLM model | Open: compare candidates on the gold set |
+| OD-1 / OQ-01 | LLM model | **Interim (owner, Issue #14):** Google Gemini is the development provider. The provider interface stays model-agnostic. Key in the `GEMINI_API_KEY` environment variable (D-2); model name from `QUERIOUS_LLM_MODEL`, never hard-coded. Final choice still open: after the gold-set comparison |
 | OD-2 / OQ-02 | IR coverage | **Decided:** SDD 2.3 list only |
 | OD-3 / OQ-03 | Gold set and dataset | Open: the owner labels 40–50 questions |
 | OD-4 / OQ-05 | Example values to the LLM | **Decided:** never sent to the LLM (changing this needs an ADR) |
@@ -99,4 +99,4 @@ Use these words in code, UI text and Issues, with these meanings.
 - history is kept until the file is deleted (no clear button in the MVP),
 - stage progress uses polling.
 
-OD-1, OD-3 and OD-5 stay open on purpose. Agents must not decide them.
+OD-1 (final model choice), OD-3 and OD-5 stay open on purpose. Agents must not decide them.

@@ -11,7 +11,13 @@ You never approve a PR, and you never merge one that needs owner approval (CLAUD
 
 ## 1. Eligibility (CLAUDE.md §3)
 
-1. Read the Issue: `gh issue view <n> --comments`. Owner comments refine the body.
+1. Read the Issue into `<scratchpad>/issue.md`. Plain `gh issue view` prints nothing in this environment, so use `--json` (Bash):
+
+   ```bash
+   gh issue view <n> --json number,title,body,comments --jq '"# #\(.number) \(.title)\n\n\(.body)\n\n## Comments\n\([.comments[] | "\n### \(.author.login), \(.createdAt)\n\n\(.body)\n"] | join(""))"' > <scratchpad>/issue.md
+   ```
+
+   Then read `issue.md`. Owner comments refine the body. **Stop if it is empty.** If the command exits non-zero, `issue.md` is empty, its first line is not `# #<n> <title>`, or the Issue body under that line is empty, report it and stop. Don't change any field.
 2. Read its Project 4 fields: `gh project item-list 4 --owner chepkemboiedel-sudo --format json` and find the item for #n.
 3. Continue only if Status = Ready, Human Review = Reviewed, and Executor = AI Dev or Pair, and every "Blocked by" Issue is done. Ignore "Human Review: Pending" footers in the body.
 4. If any check fails, or `gh project` can't read the fields, report it and stop. Don't change any field.
@@ -34,12 +40,12 @@ You never approve a PR, and you never merge one that needs owner approval (CLAUD
 1. Run `test-evidence-runner` (CLAUDE.md §10) and keep its report unedited.
 2. Write the four scratchpad files the reviewer expects (CLAUDE.md §10):
    - `diff.txt`: `git diff dev...HEAD`
-   - `issue.md`: `gh issue view <n> --comments`
+   - `issue.md`: re-run the step 1.1 `gh issue view <n> --json …` command, so new comments are included. Same stop rule: if the command exits non-zero, `issue.md` is empty, its first line is not `# #<n> <title>`, or the Issue body under that line is empty, don't run the reviewer. Report it and stop: the reviewer can't check scope without the Issue.
    - `pr-body-draft.md`: the template in section 6 below
    - `test-evidence.md`: the runner report
 3. Run `guardrail-reviewer` with those paths.
-4. Fix Blocker, High and Medium findings, or escalate them via CLAUDE.md §8. Then re-run the runner and the reviewer on the new diff.
-5. **Stop rule:** stop re-running once no finding is Medium or higher. List each remaining Minor or Low finding in one line under "Accepted, not fixed" in the PR body. Don't keep iterating on wording.
+4. The reviewer rates each finding **blocker**, **major** or **minor** (`.claude/agents/guardrail-reviewer.md`). Fix every blocker and major finding, or escalate it via CLAUDE.md §8. Then re-run the runner and the reviewer on the new diff.
+5. **Stop rule:** stop re-running when a round has no blocker or major finding. List each remaining minor finding in one line under "Accepted, not fixed" in the PR body; don't fix them in this PR. Don't keep iterating on wording.
 
 ## 5. Open the PR
 
