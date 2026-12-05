@@ -261,6 +261,7 @@ class _Check:
     def _measures(self) -> None:
         terms = {t.name: t for t in self.section.terms}
         metrics = {m.name: m for m in self.section.metrics}
+        steward_joins = {j.name.casefold(): j for j in self.section.joins}
         for index, measure in enumerate(self.plan.aggregations):
             where = f"aggregations.{index}"
             if isinstance(measure, TermMeasure):
@@ -270,8 +271,9 @@ class _Check:
                              _undeclared("term", measure.name, self.has_section), measure.name)
                     continue
                 self.used_terms[measure.name] = term
-                # The steward's definition names its join; the plan does not repeat it.
-                join = next(j for j in self.section.joins if j.name == term.join)
+                # The steward's definition names its join; the plan does not repeat it. The
+                # loader matched that name without regard to case, so look it up the same way.
+                join = steward_joins[term.join.casefold()]
                 left, right = (self._steward_table(join.left), self._steward_table(join.right))
                 if left in self.reachable or right in self.reachable:
                     self.reachable.update({left, right})

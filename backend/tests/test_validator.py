@@ -249,6 +249,19 @@ def test_a_plan_cannot_supply_its_own_term_definition(sample_layer) -> None:
     assert [i.code for i in exc.value.issues] == ["invalid_plan"]
 
 
+def test_term_whose_join_differs_only_in_case_uses_the_declared_join(tmp_path: Path) -> None:
+    """The loader accepts a term's ``join`` in any case; the validator must not crash on it."""
+    path = tmp_path / "semantic_layer.yaml"
+    path.write_text(REPO_LAYER.read_text(encoding="utf-8").replace(
+        "join: orders_to_customers", "join: Orders_To_Customers"), encoding="utf-8")
+    layer = load_section("sample", SAMPLE_SCHEMA, path)
+    assert layer.section.terms[0].join == "Orders_To_Customers"
+    result = validate_plan(plan(source_table="customers", columns=[],
+                                aggregations=[{"kind": "term", "name": "active customer",
+                                               "alias": "a"}]), SAMPLE_TABLES, layer)
+    assert list(result.joins) == ["orders_to_customers"]
+
+
 def test_term_names_match_exactly(sample_layer) -> None:
     with pytest.raises(PlanValidationError) as exc:
         validate_plan(plan(source_table="customers", columns=[],
