@@ -7,14 +7,16 @@ interface Props {
   layer: SemanticLayer | null;
   onAsk: (question: string) => void;
   error?: string;
+  /** Prefilled text, e.g. the question being rephrased from the Answer screen. */
+  initialQuestion?: string;
 }
 
 /**
  * Screen 3 (Ask): the "Ask your data" card, suggested questions built from templates over the
  * loaded schema and terms (no model call), and the can / can't scope hint (US-03, RC-14).
  */
-export default function AskScreen({ dataset, layer, onAsk, error }: Props) {
-  const [input, setInput] = useState("");
+export default function AskScreen({ dataset, layer, onAsk, error, initialQuestion = "" }: Props) {
+  const [input, setInput] = useState(initialQuestion);
   const [emptyError, setEmptyError] = useState(false);
   const suggestions = buildSuggestions(dataset, layer);
 

@@ -9,13 +9,14 @@ import {
   type Dataset,
   type QuestionStatus,
 } from "./api";
+import AnswerScreen from "./components/AnswerScreen";
 import AskScreen from "./components/AskScreen";
 import DataOverview, { type TermsState } from "./components/DataOverview";
 import Sidebar, { type NavTarget } from "./components/Sidebar";
 import StartScreen from "./components/StartScreen";
 import WorkingScreen from "./components/WorkingScreen";
 
-type Screen = "checking" | "start" | NavTarget | "working";
+type Screen = "checking" | "start" | NavTarget | "working" | "answer";
 
 const errorText = (error: unknown) => (error instanceof ApiError ? error.message : UNREACHABLE_MESSAGE);
 
@@ -29,6 +30,7 @@ export default function App() {
   const [status, setStatus] = useState<QuestionStatus | null>(null);
   const [runError, setRunError] = useState<string | undefined>();
   const [askError, setAskError] = useState<string | undefined>();
+  const [draft, setDraft] = useState("");
   // Polling of a replaced question stops: each run gets its own controller.
   const polling = useRef<AbortController | null>(null);
 
@@ -51,7 +53,11 @@ export default function App() {
     setRunError(undefined);
     setScreen("working");
     try {
-      await pollQuestion(questionId, (s) => !controller.signal.aborted && setStatus(s), { signal: controller.signal });
+      const final = await pollQuestion(questionId, (s) => !controller.signal.aborted && setStatus(s), {
+        signal: controller.signal,
+      });
+      // A finished answer moves to screen 6; a failure stays on Working with its reason.
+      if (!controller.signal.aborted && final.state === "done") setScreen("answer");
     } catch (error) {
       if (!controller.signal.aborted) setRunError(errorText(error));
     }
@@ -106,14 +112,17 @@ export default function App() {
   }
 
   const current: NavTarget = screen === "overview" ? "overview" : "ask";
-  const title = screen === "overview" ? "Data overview" : "Ask a question";
+  const title = screen === "overview" ? "Data overview" : screen === "answer" ? "Answer" : "Ask a question";
 
   return (
     <div className="workspace">
       <Sidebar
         dataset={dataset}
         current={current}
-        onNavigate={(target) => setScreen(target)}
+        onNavigate={(target) => {
+          if (target === "ask") setDraft("");
+          setScreen(target);
+        }}
         onChangeDataset={() => setScreen("start")}
       />
       <main className="workspace-main" id="main">
@@ -134,6 +143,7 @@ export default function App() {
             layer={terms.status === "ready" ? terms.layer : null}
             onAsk={ask}
             error={askError}
+            initialQuestion={draft}
           />
         )}
         {screen === "working" && (
@@ -143,6 +153,17 @@ export default function App() {
             error={runError}
             onAskAnother={() => {
               polling.current?.abort();
+              setDraft("");
+              setScreen("ask");
+            }}
+          />
+        )}
+        {screen === "answer" && status?.state === "done" && (
+          <AnswerScreen
+            question={question}
+            answer={status.answer}
+            onRephrase={() => {
+              setDraft(question);
               setScreen("ask");
             }}
           />
