@@ -241,19 +241,17 @@ describe("Navy sidebar", () => {
     expect(within(nav).getByText(SAMPLE.name)).toBeInTheDocument();
     expect(within(nav).getByText("2 tables · Read-only")).toBeInTheDocument();
 
-    expect(within(nav).getByRole("link", { name: "Data overview" })).toHaveAttribute("aria-current", "page");
-    for (const label of ["Ask", "History"]) {
-      const link = within(nav).getByRole("button", { name: new RegExp(`^${label}`) });
-      expect(link).toHaveAttribute("aria-disabled", "true");
-      expect(link).toHaveAccessibleDescription("Not available yet"); // not shown by colour alone
-    }
+    expect(within(nav).getByRole("button", { name: "Data overview" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("button", { name: "Ask" })).not.toHaveAttribute("aria-current");
+    const history = within(nav).getByRole("button", { name: /^History/ });
+    expect(history).toHaveAttribute("aria-disabled", "true");
+    expect(history).toHaveAccessibleDescription("Not available yet"); // not shown by colour alone
     expect(within(nav).getByRole("button", { name: "Change dataset" })).toBeEnabled();
   });
 
   it("disabled links do nothing", async () => {
     await openOverview();
     const nav = screen.getByRole("navigation", { name: "Main" });
-    fireEvent.click(within(nav).getByRole("button", { name: /^Ask/ }));
     fireEvent.click(within(nav).getByRole("button", { name: /^History/ }));
     expect(screen.getByRole("heading", { name: "Data overview" })).toBeInTheDocument();
   });
@@ -295,7 +293,7 @@ describe("Accessibility (RC-14)", () => {
   it("every sidebar control is focusable and labelled, including disabled links", async () => {
     await openOverview();
     const nav = screen.getByRole("navigation", { name: "Main" });
-    const controls = [...within(nav).getAllByRole("button"), ...within(nav).getAllByRole("link")];
+    const controls = within(nav).getAllByRole("button");
     expect(controls).toHaveLength(4);
     for (const control of controls) {
       control.focus();

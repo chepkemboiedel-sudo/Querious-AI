@@ -569,3 +569,213 @@ td {
 .terms-card > p.file-error {
   margin: 14px 18px;
 }
+
+/* --- Screen 3: Ask (Issue #24) ---------------------------------------------------------- */
+
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 22px;
+}
+
+.ask-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--body);
+}
+
+.ask-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 64px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 19px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.ask-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.suggested {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.suggested-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.suggestion-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 10px;
+}
+
+.suggestion {
+  width: 100%;
+  height: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 44px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.suggestion:hover,
+.suggestion:focus-visible {
+  border-color: var(--teal);
+}
+
+.suggestion-q {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.suggestion-basis {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.scope-hint {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
+  padding: 16px 18px;
+  font-size: 14px;
+}
+
+.scope-hint h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.scope-hint p {
+  margin: 0;
+}
+
+.scope-can {
+  color: var(--teal-dark);
+}
+
+.scope-cant {
+  color: #8c2f17;
+}
+
+/* --- Screen 5: Working (Issue #24) ------------------------------------------------------ */
+
+.working {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+}
+
+.working-head .eyebrow {
+  margin: 0;
+}
+
+.working-question {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.stage-label {
+  flex: 1;
+  font-weight: 600;
+}
+
+.stage-status {
+  font-size: 14px;
+  color: var(--body);
+}
+
+.stage-dot {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.stage-done {
+  border-color: var(--teal);
+}
+.stage-done .stage-dot {
+  background: var(--teal);
+}
+.stage-active {
+  border-color: var(--navy);
+}
+.stage-active .stage-dot {
+  background: var(--navy);
+}
+.stage-failed {
+  border-color: #a33a1f;
+}
+.stage-failed .stage-dot {
+  background: #a33a1f;
+}
+.stage-waiting {
+  color: var(--muted);
+}
+.stage-waiting .stage-dot {
+  background: #ffffff;
+  border: 2px solid #c6cfda;
+}
