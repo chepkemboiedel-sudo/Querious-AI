@@ -779,3 +779,105 @@ td {
   background: #ffffff;
   border: 2px solid #c6cfda;
 }
+
+/* --- Screen 6: Answer (Issue #25) ------------------------------------------------------- */
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px;
+}
+
+.answer-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.answer-head .eyebrow {
+  margin: 0;
+}
+
+.answer-headline {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.3;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.answer-summary {
+  margin: 0;
+  font-size: 16px;
+  color: var(--body);
+}
+
+.read-as {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #f1f4f8;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.read-as h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--body);
+}
+
+.read-as ul {
+  margin: 0;
+  padding-left: 18px;
+  color: #4f5b6c;
+  font-size: 15.5px;
+}
+
+.link-button,
+.disclosure {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--teal-dark);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.answer-chart {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chart-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.answer-table {
+  border-top: 1px solid #e3e8ee;
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.answer-table caption {
+  text-align: left;
+  padding: 8px 0;
+}
+
+.answer-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
