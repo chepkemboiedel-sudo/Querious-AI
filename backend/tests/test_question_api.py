@@ -31,6 +31,7 @@ EMPTY_PLAN = {
                  "op": "=", "value": "no such status"}],
 }
 DIGIT = re.compile(r"\d")
+CLEAR = {"ambiguous": False, "alternatives": []}  # the ambiguity check's answer for a clear question (#26)
 
 
 @pytest.fixture
@@ -43,7 +44,7 @@ def use_mock(client):
     """Route the API's provider to a scripted mock (AR-11). Returns the mock."""
     from app.api import questions as api  # the module the client's app was built from
 
-    mock = MockProvider(model_name="mock-model")
+    mock = MockProvider([CLEAR], model_name="mock-model")  # the ambiguity check comes first (#26)
     client.app.dependency_overrides[api.get_provider_factory] = lambda: (lambda: mock)
     yield mock
     client.app.dependency_overrides.clear()
@@ -85,16 +86,17 @@ def test_clear_question_returns_table_and_summary_from_an_executed_query(client,
 
 def test_stage_sequence_is_understanding_planning_checking_running(sample) -> None:
     seen: list[str] = []
-    outcome = run_question("q-stages", "Which cities?", MockProvider([PLAN]), on_stage=seen.append)
+    outcome = run_question("q-stages", "Which cities?", MockProvider([CLEAR, PLAN]), on_stage=seen.append)
     assert tuple(seen) == STAGES
     assert outcome.answer is not None
 
 
 def test_no_step_waits_for_confirmation_between_validation_and_execution(sample) -> None:
     # One call runs every stage through to the answer; there is no pause or second call.
-    outcome = run_question("q-no-pause", "Which cities?", MockProvider([PLAN]))
+    outcome = run_question("q-no-pause", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.answer is not None
-    assert event_types("q-no-pause") == ["question", "plan_attempt", "compiled_query", "execution"]
+    assert event_types("q-no-pause") == ["question", "clarification", "plan_attempt", "compiled_query",
+                                        "execution"]
 
 
 def test_stage_endpoint_reports_the_current_stage(client, sample, use_mock, monkeypatch) -> None:
@@ -124,7 +126,8 @@ def test_every_step_writes_audit_events_with_plan_sql_model_and_fingerprint(clie
     question_id = ask(client)
     wait(client, question_id)
     events = {s.event.event_type: s.event for s in AuditStore().read(question_id)}
-    assert list(events) == ["question", "plan_attempt", "compiled_query", "execution"]
+    assert list(events) == ["question", "clarification", "plan_attempt", "compiled_query",
+                                        "execution"]
     assert events["question"].dataset_fingerprint == loader.active_dataset().fingerprint
     assert events["plan_attempt"].model == "mock-model"
     assert events["plan_attempt"].prompt_version
@@ -137,7 +140,7 @@ def test_every_plan_is_stored_so_the_result_can_be_reproduced(sample) -> None:
     from app.pipeline.ir import parse_plan
     from app.pipeline.validator import validate_plan
 
-    run_question("q-plan", "Which cities?", MockProvider([PLAN]))
+    run_question("q-plan", "Which cities?", MockProvider([CLEAR, PLAN]))
     events = {s.event.event_type: s.event for s in AuditStore().read("q-plan")}
     assert parse_plan(events["plan_attempt"].plan) == parse_plan(PLAN)
     # Recompiling the stored plan on the stored date gives the same SQL (RC-06).
@@ -149,19 +152,19 @@ def test_every_plan_is_stored_so_the_result_can_be_reproduced(sample) -> None:
 
 
 def test_failures_are_audited_with_their_stage(sample, execution_spy) -> None:
-    run_question("q-bad", "Which cities?", MockProvider([MALFORMED]))
+    run_question("q-bad", "Which cities?", MockProvider([CLEAR, MALFORMED]))
     stored = [s.event for s in AuditStore().read("q-bad")]
-    assert [e.event_type for e in stored] == ["question", "plan_attempt", "error"]
-    assert stored[1].plan is None and stored[1].model == "mock"
-    assert stored[2].stage == "planning"
+    assert [e.event_type for e in stored] == ["question", "clarification", "plan_attempt", "error"]
+    assert stored[2].plan is None and stored[2].model == "mock"
+    assert stored[3].stage == "planning"
     execution_spy.assert_nothing_ran()
 
 
 def test_provider_failure_is_audited_and_runs_nothing(sample, execution_spy) -> None:
     outcome = run_question("q-down", "Which cities?",
-                           MockProvider([ProviderError("unavailable", "service down")]))
+                           MockProvider([CLEAR, ProviderError("unavailable", "service down")]))
     assert outcome.failure.reason == "provider"
-    assert event_types("q-down") == ["question", "plan_attempt", "error"]
+    assert event_types("q-down") == ["question", "clarification", "plan_attempt", "error"]
     execution_spy.assert_nothing_ran()
 
 
@@ -170,7 +173,8 @@ def test_missing_key_is_audited_and_never_shown(client, sample, monkeypatch) -> 
     monkeypatch.setenv("QUERIOUS_LLM_MODEL", "some-model")
     body = wait(client, ask(client))  # the real factory: Gemini from the environment
     assert body["state"] == "failed" and body["failure"]["reason"] == "provider"
-    assert AuditStore().read(body["question_id"])[-1].event.stage == "planning"
+    # The ambiguity check is the first model call, so the missing key shows there (#26).
+    assert AuditStore().read(body["question_id"])[-1].event.stage == "understanding"
 
 
 def test_database_error_is_audited_under_running(sample, monkeypatch) -> None:
@@ -180,7 +184,7 @@ def test_database_error_is_audited_under_running(sample, monkeypatch) -> None:
         raise QueryDatabaseError("BinderException", "column 42 not found")
 
     monkeypatch.setattr(question, "run_select", broken)
-    outcome = run_question("q-db", "Which cities?", MockProvider([PLAN]))
+    outcome = run_question("q-db", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.failure.stage == "running" and outcome.failure.reason == "query"
     assert event_types("q-db")[-1] == "error"
 
@@ -194,14 +198,14 @@ def test_result_checks_run_and_report_under_the_running_stage(sample, monkeypatc
         return ("row_count_seen", True, f"stage={stages[-1]}")
 
     monkeypatch.setattr(question, "RESULT_CHECKS", [check])
-    run_question("q-check", "Which cities?", MockProvider([PLAN]), on_stage=stages.append)
+    run_question("q-check", "Which cities?", MockProvider([CLEAR, PLAN]), on_stage=stages.append)
     checks = [s.event for s in AuditStore().read("q-check") if s.event.event_type == "check_result"]
     assert [(c.check, c.passed, c.detail) for c in checks] == [("row_count_seen", True, "stage=running")]
 
 
 def test_a_failed_result_check_returns_no_number(sample, monkeypatch) -> None:
     monkeypatch.setattr(question, "RESULT_CHECKS", [lambda c, r: ("always_fails", False, None)])
-    outcome = run_question("q-fail-check", "Which cities?", MockProvider([PLAN]))
+    outcome = run_question("q-fail-check", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.answer is None and outcome.failure.reason == "checks"
     assert outcome.failure.stage == "running"
 
@@ -253,7 +257,7 @@ def test_no_sql_reaches_the_browser_before_or_after_execution(client, sample, us
     monkeypatch.setattr(question, "run_select", spy)
     current["id"] = ask(client)
     final = wait(client, current["id"])
-    sql = AuditStore().read(current["id"])[2].event.sql
+    sql = AuditStore().read(current["id"])[3].event.sql
     for text in seen + [json.dumps(final)]:
         assert sql not in text
         assert '"sql"' not in text
@@ -266,8 +270,8 @@ def test_events_endpoint_returns_the_audit_trail_after_the_run(client, sample, u
     question_id = ask(client)
     wait(client, question_id)
     body = client.get(f"/questions/{question_id}/events").json()
-    assert [e["event_type"] for e in body["events"]] == ["question", "plan_attempt", "compiled_query",
-                                                         "execution"]
+    assert [e["event_type"] for e in body["events"]] == ["question", "clarification", "plan_attempt",
+                                                         "compiled_query", "execution"]
     assert [e["sequence"] for e in body["events"]] == sorted(e["sequence"] for e in body["events"])
 
 
@@ -315,11 +319,11 @@ def test_events_route_is_get_only_and_unknown_ids_are_404(client) -> None:
     assert client.get("/questions/nope").status_code == 404
 
 
-# --- understanding is a marked pass-through ----------------------------------------------
+# --- understanding: the ambiguity check (#26), then a marked pass-through for TMP-20 ------
 
 def test_understanding_stage_is_marked_as_a_pass_through() -> None:
     source = Path(question.__file__).read_text(encoding="utf-8")
-    assert "PASS-THROUGH until TMP-16 (ambiguity check) and TMP-20" in source
+    assert "PASS-THROUGH until TMP-20" in source
 
 
 # --- module boundaries (ARCHITECTURE Section 4) -------------------------------------------

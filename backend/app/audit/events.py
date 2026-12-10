@@ -21,7 +21,15 @@ Version 2 (ADR 0001, Issue #23) adds, only as new types and fields with defaults
 - ``execution``: what the run returned, as metadata only (column names, row count,
   truncation, time). Row values are never stored in an event.
 
-Version-1 rows read back with the new fields at their defaults.
+Version 3 (ADR 0002, Issue #26) adds two types, for the ambiguity check (RC-20, US-04):
+
+- ``clarification``: whether the user was asked to choose, the schema-valid alternatives
+  shown (each as its structured interpretation and its templated description), the issues
+  of each alternative that was dropped, the model identifier and the prompt version;
+- ``clarification_choice``: the alternative the user chose (or none: "None of these,
+  rephrase"), and whether it passed revalidation before planning.
+
+Older rows read back with the new fields at their defaults.
 
 **Extending.** A new event type is a new model added to :data:`AuditEvent`; a new field on
 an existing type must have a default. Old rows keep their ``schema_version`` and stay
@@ -50,7 +58,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
-EVENT_SCHEMA_VERSION = 2
+EVENT_SCHEMA_VERSION = 3
 
 # Same folder as the dataset (app.pipeline.storage). Read here directly because the audit
 # package does not import the pipeline (ARCHITECTURE Section 4).
@@ -129,8 +137,43 @@ class ExecutionEvent(_EventBase):
     elapsed_ms: int = Field(ge=0)
 
 
+class ClarificationEvent(_EventBase):
+    """v3: the ambiguity check's outcome, before anything ran (RC-20, US-04, H7).
+
+    ``alternatives`` are the schema-valid meanings shown to the user, in order; each holds an
+    ``id``, its structured ``interpretation`` and its templated ``measure``, ``grouping`` and
+    ``time_period`` text. ``rejected`` lists each dropped alternative's validation issues
+    (names and codes only, never row values). ``ambiguous`` is true only when the user is asked
+    to choose; ``model_flagged`` is the model's own answer, which may be true even when fewer
+    than two valid meanings remained (US-13 measures clarification from it).
+    """
+
+    event_type: Literal["clarification"] = "clarification"
+    ambiguous: bool
+    model_flagged: bool
+    alternatives: list[dict[str, Any]] = Field(default_factory=list)
+    rejected: list[dict[str, Any]] = Field(default_factory=list)
+    model: str | None = None
+    prompt_version: str | None = None
+
+
+class ClarificationChoiceEvent(_EventBase):
+    """v3: the user's choice and its revalidation before planning (RC-20).
+
+    ``choice`` is the chosen alternative's ``id``, or ``None`` for "None of these, rephrase",
+    which runs nothing. ``valid`` says whether the choice passed revalidation (``None`` when
+    there was no choice); ``issues`` holds the reasons it did not.
+    """
+
+    event_type: Literal["clarification_choice"] = "clarification_choice"
+    choice: int | None = None
+    interpretation: dict[str, Any] | None = None
+    valid: bool | None = None
+    issues: list[dict[str, Any]] = Field(default_factory=list)
+
+
 Event = Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent, CompiledQueryEvent,
-              ExecutionEvent]
+              ExecutionEvent, ClarificationEvent, ClarificationChoiceEvent]
 
 AuditEvent = Annotated[
     Event,
@@ -138,7 +181,7 @@ AuditEvent = Annotated[
 ]
 _EVENT_ADAPTER: TypeAdapter[Any] = TypeAdapter(AuditEvent)
 KNOWN_EVENT_TYPES = frozenset({"question", "plan_attempt", "error", "check_result", "compiled_query",
-                               "execution"})
+                               "execution", "clarification", "clarification_choice"})
 
 
 class UnknownEvent(BaseModel):

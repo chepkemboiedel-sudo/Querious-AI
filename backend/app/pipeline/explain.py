@@ -74,6 +74,19 @@ class PlanExplanation:
 
 
 @dataclass(frozen=True)
+class InterpretationText:
+    """One meaning of an ambiguous question, in words, for the Clarify choices (US-04, RC-20).
+
+    ``measure`` is always set; ``grouping`` and ``time_period`` are ``None`` when the meaning
+    has none.
+    """
+
+    measure: str
+    grouping: str | None
+    time_period: str | None
+
+
+@dataclass(frozen=True)
 class Summary:
     """The answer's headline and summary. Both are ``None`` unless the run returned rows."""
 
@@ -357,6 +370,25 @@ class _Explainer:
 def explain_plan(validated: object, compiled: CompiledQuery) -> PlanExplanation:
     """ "How I read your question" and the plain-English plan, from the validated plan (H9)."""
     return _Explainer(validated, compiled).explanation()
+
+
+def describe_interpretation(validated: object, compiled: CompiledQuery) -> InterpretationText:
+    """The measure, grouping and time period of one checked meaning, by template (H1, H9).
+
+    ``validated`` is the meaning as a validated plan, and ``compiled`` the query compiled from
+    it, for the dates relative periods resolve to. Nothing is run to describe it.
+    """
+    explainer = _Explainer(validated, compiled)
+    plan = explainer.plan
+    measure = _join_words([explainer.measure(m) for m in plan.aggregations])
+    groups = explainer.groups()
+    periods = [explainer.filter(f) for f in plan.filters]
+    periods += explainer.term_dates()
+    return InterpretationText(
+        measure=measure[:1].upper() + measure[1:],
+        grouping=_join_words(groups) if groups else None,
+        time_period="; and ".join(periods) if periods else None,
+    )
 
 
 def summarize(validated: object, compiled: CompiledQuery, result: QueryResult | None) -> Summary:

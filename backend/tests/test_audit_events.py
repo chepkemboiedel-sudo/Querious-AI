@@ -64,7 +64,7 @@ def test_store_is_a_local_sqlite_file_in_the_data_folder(data_dir: Path) -> None
 def test_events_carry_a_schema_version_and_utc_timestamp(store: AuditStore) -> None:
     stored = store.append(QuestionEvent(question_id="q", question="hi"))
     event = store.read("q")[0].event
-    assert event.schema_version == EVENT_SCHEMA_VERSION == 2
+    assert event.schema_version == EVENT_SCHEMA_VERSION == 3
     assert event.timestamp.utcoffset() == dt.timedelta(0)
     assert event == stored.event
 
@@ -275,3 +275,50 @@ def test_execution_event_has_no_field_for_row_values() -> None:
     }
     with pytest.raises(ValidationError):
         ExecutionEvent(question_id="q", row_count=1, truncated=False, elapsed_ms=1, rows=[[1]])
+
+
+# --- version 3 (ADR 0002, Issue #26) -----------------------------------------------------
+
+def test_v3_clarification_events_round_trip(store: AuditStore) -> None:
+    from app.audit.events import ClarificationChoiceEvent, ClarificationEvent
+
+    alternative = {"id": 1, "interpretation": {"source_table": "orders"}, "measure": "The total of amount",
+                   "grouping": "city (customers)", "time_period": None}
+    written = [
+        ClarificationEvent(question_id="q", ambiguous=True, model_flagged=True, alternatives=[alternative],
+                           rejected=[{"index": 2, "issues": [{"field": "measure", "code": "unknown_column"}]}],
+                           model="mock", prompt_version="ambiguity-v1"),
+        ClarificationChoiceEvent(question_id="q", choice=1, interpretation={"source_table": "orders"},
+                                 valid=True),
+        ClarificationChoiceEvent(question_id="r", choice=None),
+    ]
+    for event in written:
+        store.append(event)
+    assert [s.event for s in store.read("q")] + [s.event for s in store.read("r")] == written
+    assert all(s.event.schema_version == 3 for s in store.read_all())
+
+
+def test_v2_rows_read_back_with_v3_unchanged(store: AuditStore) -> None:
+    store.append(QuestionEvent(question_id="q", question="hi"))
+    with sqlite3.connect(store.path) as connection:
+        connection.execute(
+            "INSERT INTO audit_events (question_id, attempt, event_type, schema_version, timestamp, data)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            ("q", 0, "question", 2, "2026-12-05T10:00:00+00:00",
+             json.dumps({"question": "old", "dataset_fingerprint": "sha256:abc"})),
+        )
+    old = store.read("q")[1].event
+    assert isinstance(old, QuestionEvent) and old.schema_version == 2
+    assert old.dataset_fingerprint == "sha256:abc"
+
+
+def test_clarification_events_have_no_field_for_row_values() -> None:
+    from app.audit.events import ClarificationChoiceEvent, ClarificationEvent
+
+    common = {"schema_version", "question_id", "attempt", "timestamp", "event_type"}
+    assert set(ClarificationEvent.model_fields) == common | {
+        "ambiguous", "model_flagged", "alternatives", "rejected", "model", "prompt_version"}
+    assert set(ClarificationChoiceEvent.model_fields) == common | {
+        "choice", "interpretation", "valid", "issues"}
+    with pytest.raises(ValidationError):
+        ClarificationEvent(question_id="q", ambiguous=False, model_flagged=False, rows=[[1]])
