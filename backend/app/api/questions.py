@@ -1,4 +1,6 @@
-"""Question endpoints behind screens 5 and 6 (TMP-14; Issue #23; RC-09, RC-11, US-03, AR-12).
+"""Question endpoints behind screens 4, 5 and 6 (TMP-14, TMP-16; Issues #23, #26).
+
+RC-09, RC-11, RC-20, US-03, US-04; H7; AR-12.
 
 - ``POST /questions`` accepts a question, starts one run in the background and returns its
   ``question_id`` at once.
@@ -7,6 +9,14 @@
   finished it also holds the answer (headline, summary, interpretation, table) or the
   failure reason and what was tried. It never holds SQL or the raw plan (RC-13), so the
   browser never receives SQL before it runs.
+- When the question has more than one meaning (TMP-16), the run stops before anything is
+  planned or run, and ``GET /questions/{question_id}`` reports ``state: "clarify"`` with two
+  or three ``alternatives``. Each has an ``id`` and its templated ``measure``, ``grouping``
+  and ``time_period`` text. Nothing is preselected.
+- ``POST /questions/{question_id}/selection`` takes the user's choice: ``{"alternative_id":
+  <id>}``, or ``{"alternative_id": null}`` for "None of these, rephrase", which runs nothing.
+  The choice is revalidated and recorded before planning; then the run goes on and is polled
+  as before. It is accepted once, and only while the question is waiting for it.
 - ``GET /questions/{question_id}/events`` returns the run's audit events, read from the
   audit log (ARCHITECTURE Section 4: api reads audit only). It answers only after the run
   has finished, and events never hold row values. It is the demo view of the audit trail.
@@ -28,7 +38,15 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
 from app.audit.events import AuditStore
-from app.pipeline.question import Outcome, ProviderFactory, Stage, default_provider, run_question
+from app.pipeline.question import (
+    Clarification,
+    Outcome,
+    ProviderFactory,
+    Stage,
+    continue_question,
+    default_provider,
+    run_question,
+)
 
 router = APIRouter(prefix="/questions", tags=["questions"])
 
@@ -43,11 +61,23 @@ class QuestionIn(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
 
 
+class SelectionIn(BaseModel):
+    """The chosen alternative's ``id``, or ``null`` for "None of these, rephrase"."""
+
+    alternative_id: int | None
+
+
 class _Run:
-    def __init__(self) -> None:
+    def __init__(self, question: str, factory: ProviderFactory) -> None:
+        self.question = question
+        self.factory = factory
         self.stage: Stage | None = None
         self.outcome: Outcome | None = None
         self.done = threading.Event()
+
+    @property
+    def awaiting_choice(self) -> bool:
+        return self.done.is_set() and self.outcome is not None and self.outcome.clarification is not None
 
 
 _runs: dict[str, _Run] = {}
@@ -57,12 +87,24 @@ _lock = threading.Lock()
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="question")  # local, single-user
 
 
-def _execute(question_id: str, question: str, factory: ProviderFactory, run: _Run) -> None:
+def _set_stage(run: _Run):
     def on_stage(stage: Stage) -> None:
         run.stage = stage
+    return on_stage
 
+
+def _execute(question_id: str, question: str, factory: ProviderFactory, run: _Run) -> None:
     try:
-        run.outcome = run_question(question_id, question, factory, audit=AuditStore(), on_stage=on_stage)
+        run.outcome = run_question(question_id, question, factory, audit=AuditStore(),
+                                   on_stage=_set_stage(run))
+    finally:
+        run.done.set()
+
+
+def _continue(question_id: str, run: _Run, clarification: Clarification, choice: int | None) -> None:
+    try:
+        run.outcome = continue_question(question_id, run.question, clarification, choice, run.factory,
+                                        audit=AuditStore(), on_stage=_set_stage(run))
     finally:
         run.done.set()
 
@@ -73,7 +115,7 @@ def ask(body: QuestionIn, factory: ProviderFactory = Depends(get_provider_factor
     if not question:
         raise HTTPException(422, detail={"reason": "empty", "message": "Type a question first."})
     question_id = uuid.uuid4().hex
-    run = _Run()
+    run = _Run(question, factory)
     with _lock:
         _runs[question_id] = run
     _worker.submit(_execute, question_id, question, factory, run)
@@ -99,6 +141,12 @@ def status(question_id: str) -> dict:
         return {"question_id": question_id, "state": "failed", "stage": run.stage,
                 "failure": {"reason": "internal", "message": "Something went wrong, so there is no answer.",
                             "tried": []}}
+    if outcome.clarification is not None:
+        # Nothing has run yet (H7, RC-20). Descriptions are templated (H9); no plan, no SQL.
+        return {"question_id": question_id, "state": "clarify", "stage": "understanding",
+                "alternatives": [{"id": a.id, "measure": a.text.measure, "grouping": a.text.grouping,
+                                  "time_period": a.text.time_period}
+                                 for a in outcome.clarification.alternatives]}
     if outcome.failure is not None:
         failure = asdict(outcome.failure)
         return {"question_id": question_id, "state": "failed", "stage": failure.pop("stage"),
@@ -106,6 +154,25 @@ def status(question_id: str) -> dict:
     answer: dict[str, Any] = asdict(outcome.answer)
     return jsonable_encoder({"question_id": question_id, "state": "done", "stage": "running",
                              "answer": answer})
+
+
+@router.post("/{question_id}/selection", status_code=202)
+def select(question_id: str, body: SelectionIn) -> dict:
+    run = _get(question_id)
+    with _lock:
+        if not run.awaiting_choice:
+            raise HTTPException(409, detail={"reason": "not_waiting",
+                                             "message": "This question is not waiting for a choice."})
+        clarification = run.outcome.clarification
+        choice = body.alternative_id
+        if choice is not None and clarification.find(choice) is None:
+            raise HTTPException(422, detail={"reason": "unknown_choice",
+                                             "message": "That choice was not one of the meanings offered."})
+        # Accept the choice once: from here the run is working again.
+        run.outcome, run.stage = None, "understanding"
+        run.done.clear()
+    _worker.submit(_continue, question_id, run, clarification, choice)
+    return {"question_id": question_id}
 
 
 @router.get("/{question_id}/events")

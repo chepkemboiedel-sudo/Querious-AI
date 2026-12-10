@@ -13,6 +13,8 @@ instructions:
 - the active dataset's semantic-layer definitions (joins, terms and metrics, with the
   steward's descriptions), so terms in the question mean what the steward says (US-12);
 - the user's question;
+- when the user chose one meaning of an ambiguous question (TMP-16), that meaning as
+  structured IR parts: names only, checked by the system before planning (RC-20);
 - on a retry, the previous error: validator issues as their structured data (they carry
   names and types only, never filter values), or a database error with its literal values
   removed by :func:`strip_literals`. The retry loop itself is TMP-19.
@@ -46,7 +48,7 @@ from app.pipeline.schema_profile import TableProfile, llm_schema
 from app.pipeline.validator import PlanValidationError
 from app.semantic.loader import ActiveSemanticLayer
 
-PROMPT_VERSION = "planner-v1"
+PROMPT_VERSION = "planner-v2"  # v2: the chosen "interpretation" (Issue #26)
 
 INSTRUCTIONS = """\
 You draft a query plan for a question about a dataset.
@@ -54,6 +56,7 @@ Answer with one JSON object that follows the given JSON Schema (the query plan, 
 Use only the tables and columns listed under "schema", with their names written exactly as listed.
 Use only the joins, terms and metrics listed under "semantic_layer", by their exact names.
 When the question uses a business term, use its definition from "semantic_layer", not your own.
+If "interpretation" is present, the user chose that meaning of the question: use exactly its measure, grouping, time period and joins.
 If "previous_error" is present, your last plan was refused for those reasons: fix them.
 Do not write SQL."""
 
@@ -121,6 +124,7 @@ def build_prompt(
     tables: list[TableProfile],
     semantic: ActiveSemanticLayer,
     previous_error: PlanValidationError | PlanSchemaError | str | None = None,
+    interpretation: dict[str, Any] | None = None,
 ) -> str:
     """The full prompt: the fixed instructions, then the allowed context as JSON (H4)."""
     context: dict[str, Any] = {
@@ -128,6 +132,8 @@ def build_prompt(
         "semantic_layer": _semantic_definitions(semantic),
         "question": question,
     }
+    if interpretation is not None:
+        context["interpretation"] = interpretation
     if previous_error is not None:
         context["previous_error"] = _previous_error(previous_error)
     return INSTRUCTIONS + "\n\n" + json.dumps(context, ensure_ascii=False, indent=2, sort_keys=True)
@@ -142,13 +148,16 @@ def plan_query(
     provider: LLMProvider,
     *,
     previous_error: PlanValidationError | PlanSchemaError | str | None = None,
+    interpretation: dict[str, Any] | None = None,
 ) -> PlannerResult:
     """Ask the model, through ``provider``, for a draft plan for ``question``.
 
-    Raises :class:`PlannerOutputError` if the answer is not a valid plan, and
+    ``interpretation`` is the meaning the user chose, if the question was ambiguous: the
+    chosen alternative's IR parts (``Interpretation.model_dump``). Raises
+    :class:`PlannerOutputError` if the answer is not a valid plan, and
     :class:`~app.llm.provider.ProviderError` if the call itself fails.
     """
-    prompt = build_prompt(question, tables, semantic, previous_error)
+    prompt = build_prompt(question, tables, semantic, previous_error, interpretation)
     answer = provider.complete_json(prompt, plan_json_schema())
     try:
         plan = parse_plan(answer)
