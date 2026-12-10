@@ -881,3 +881,95 @@ td {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+/* --- Screen 4: Clarify (Issue #27, prototype flow B) --- */
+
+.clarify {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+}
+
+.clarify .eyebrow {
+  margin: 0;
+}
+
+.clarify-intro {
+  margin: 0;
+  font-size: 16px;
+}
+
+.clarify form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.clarify-options {
+  margin: 0;
+  padding: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.clarify-options legend {
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.clarify-option {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  min-height: 56px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+/* The selected option also has a thicker border, so selection is not shown by colour alone (E-2). */
+.clarify-option.selected {
+  border: 2px solid var(--teal);
+  padding: 13px 15px;
+  background: var(--teal-soft);
+}
+
+.clarify-option:focus-within {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.clarify-option input {
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--teal);
+}
+
+.clarify-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.clarify-measure {
+  font-weight: 600;
+}
+
+.clarify-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.clarify-actions .primary-button {
+  min-height: 44px;
+  padding: 0 20px;
+  font-size: 16px;
+}

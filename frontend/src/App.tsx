@@ -3,6 +3,7 @@ import {
   ApiError,
   UNREACHABLE_MESSAGE,
   askQuestion,
+  chooseMeaning,
   getActiveDataset,
   getTerms,
   pollQuestion,
@@ -11,12 +12,13 @@ import {
 } from "./api";
 import AnswerScreen from "./components/AnswerScreen";
 import AskScreen from "./components/AskScreen";
+import ClarifyScreen from "./components/ClarifyScreen";
 import DataOverview, { type TermsState } from "./components/DataOverview";
 import Sidebar, { type NavTarget } from "./components/Sidebar";
 import StartScreen from "./components/StartScreen";
 import WorkingScreen from "./components/WorkingScreen";
 
-type Screen = "checking" | "start" | NavTarget | "working" | "answer";
+type Screen = "checking" | "start" | NavTarget | "working" | "clarify" | "answer";
 
 const errorText = (error: unknown) => (error instanceof ApiError ? error.message : UNREACHABLE_MESSAGE);
 
@@ -31,6 +33,9 @@ export default function App() {
   const [runError, setRunError] = useState<string | undefined>();
   const [askError, setAskError] = useState<string | undefined>();
   const [draft, setDraft] = useState("");
+  const [questionId, setQuestionId] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [choiceError, setChoiceError] = useState<string | undefined>();
   // Polling of a replaced question stops: each run gets its own controller.
   const polling = useRef<AbortController | null>(null);
 
@@ -49,6 +54,12 @@ export default function App() {
       return;
     }
     setQuestion(text);
+    setQuestionId(questionId);
+    await follow(questionId, controller);
+  }
+
+  /** Show Working and poll the question until it finishes or needs a choice. */
+  async function follow(questionId: string, controller: AbortController) {
     setStatus(null);
     setRunError(undefined);
     setScreen("working");
@@ -56,11 +67,42 @@ export default function App() {
       const final = await pollQuestion(questionId, (s) => !controller.signal.aborted && setStatus(s), {
         signal: controller.signal,
       });
-      // A finished answer moves to screen 6; a failure stays on Working with its reason.
-      if (!controller.signal.aborted && final.state === "done") setScreen("answer");
+      if (controller.signal.aborted) return;
+      // A finished answer moves to screen 6; more than one meaning moves to screen 4 (nothing
+      // has run); a failure stays on Working with its reason.
+      if (final.state === "done") setScreen("answer");
+      if (final.state === "clarify") {
+        setChoiceError(undefined);
+        setScreen("clarify");
+      }
     } catch (error) {
       if (!controller.signal.aborted) setRunError(errorText(error));
     }
+  }
+
+  async function choose(alternativeId: number) {
+    if (!questionId) return;
+    polling.current?.abort();
+    const controller = new AbortController();
+    polling.current = controller;
+    setChoosing(true);
+    setChoiceError(undefined);
+    try {
+      await chooseMeaning(questionId, alternativeId);
+    } catch (error) {
+      setChoiceError(errorText(error));
+      return;
+    } finally {
+      setChoosing(false);
+    }
+    await follow(questionId, controller);
+  }
+
+  /** "None of these, rephrase": record that no meaning fit (runs nothing) and go back to Ask. */
+  function rephraseFromClarify() {
+    if (questionId) chooseMeaning(questionId, null).catch(() => undefined);
+    setDraft(question);
+    setScreen("ask");
   }
 
   // The last loaded dataset is kept after a restart (ARCHITECTURE §8), so reopen it.
@@ -156,6 +198,17 @@ export default function App() {
               setDraft("");
               setScreen("ask");
             }}
+          />
+        )}
+        {screen === "clarify" && status?.state === "clarify" && (
+          <ClarifyScreen
+            key={status.question_id}
+            question={question}
+            alternatives={status.alternatives}
+            onContinue={choose}
+            onRephrase={rephraseFromClarify}
+            busy={choosing}
+            error={choiceError}
           />
         )}
         {screen === "answer" && status?.state === "done" && (

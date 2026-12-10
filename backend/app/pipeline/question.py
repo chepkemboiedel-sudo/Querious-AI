@@ -106,6 +106,9 @@ class Answer:
     rows: list[tuple[Any, ...]]  # empty unless status is "answered" (H5, POLICY P-8)
     row_count: int
     truncated: bool
+    # The meaning the user chose on the Clarify screen, if there was a choice (Issue #27): its
+    # templated measure, grouping and time period (H9), for "How I read your question".
+    chosen_meaning: dict[str, str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +154,7 @@ class _Run:
         self.on_stage = on_stage
         self.today = today or dt.date.today()
         self.outcome = Outcome(question_id)
+        self.chosen_meaning: dict[str, str | None] | None = None
 
     def stage(self, name: Stage) -> None:
         self.outcome.stages.append(name)
@@ -243,6 +247,7 @@ class _Run:
             rows=result.rows if answered else [],
             row_count=result.row_count if answered else 0,
             truncated=result.truncated,
+            chosen_meaning=self.chosen_meaning,
         )
         return self.outcome
 
@@ -346,5 +351,7 @@ def continue_question(
     model = run.provider("planning", provider)
     if isinstance(model, Outcome):
         return model
+    text = alternative.text
+    run.chosen_meaning = {"measure": text.measure, "grouping": text.grouping, "time_period": text.time_period}
     return run.plan_and_run(question, summary, semantic, model,
                             interpretation=interpretation.model_dump(mode="json"))
