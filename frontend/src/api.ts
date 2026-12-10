@@ -114,6 +114,20 @@ export interface Answer {
   rows: unknown[][];
   row_count: number;
   truncated: boolean;
+  /** The meaning chosen on the Clarify screen, when there was a choice (Issue #27). */
+  chosen_meaning?: Meaning | null;
+}
+
+/** One meaning of a question, in templated words (H9): its measure, grouping and time period. */
+export interface Meaning {
+  measure: string;
+  grouping: string | null;
+  time_period: string | null;
+}
+
+/** One of the two or three checked meanings offered on the Clarify screen (Issue #26). */
+export interface Alternative extends Meaning {
+  id: number;
 }
 
 export interface Failure {
@@ -125,7 +139,9 @@ export interface Failure {
 export type QuestionStatus =
   | { question_id: string; state: "working"; stage: Stage }
   | { question_id: string; state: "done"; stage: Stage; answer: Answer }
-  | { question_id: string; state: "failed"; stage: Stage | null; failure: Failure };
+  | { question_id: string; state: "failed"; stage: Stage | null; failure: Failure }
+  // The question has more than one meaning; nothing has run yet (H7, P-2).
+  | { question_id: string; state: "clarify"; stage: Stage; alternatives: Alternative[] };
 
 /** How often the browser asks for the stage (OD-6: about every 500 ms). */
 export const POLL_INTERVAL_MS = 500;
@@ -137,6 +153,18 @@ export async function askQuestion(question: string): Promise<string> {
     body: JSON.stringify({ question }),
   });
   return body.question_id;
+}
+
+/**
+ * Send the Clarify choice: an alternative's `id`, or null for "None of these, rephrase",
+ * which runs nothing. The run then goes on and is polled as before.
+ */
+export async function chooseMeaning(questionId: string, alternativeId: number | null): Promise<void> {
+  await request<{ question_id: string }>(`/questions/${encodeURIComponent(questionId)}/selection`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ alternative_id: alternativeId }),
+  });
 }
 
 export async function getQuestion(questionId: string): Promise<QuestionStatus> {

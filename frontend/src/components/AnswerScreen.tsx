@@ -1,7 +1,15 @@
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from "recharts";
-import type { Answer } from "../api";
+import type { Answer, Meaning } from "../api";
 import { chartFor, type ChartSpec } from "../chart";
+
+/** The meaning chosen on the Clarify screen, in the backend's templated words (Issue #27). */
+export function chosenMeaningText(meaning: Meaning): string {
+  const parts = [meaning.measure];
+  if (meaning.grouping) parts.push(`grouped by ${meaning.grouping}`);
+  if (meaning.time_period) parts.push(`time period: ${meaning.time_period}`);
+  return `Meaning selected by you: ${parts.join("; ")}.`;
+}
 
 interface Props {
   question: string;
@@ -84,6 +92,9 @@ export default function AnswerScreen({ question, answer, onRephrase }: Props) {
       <div className="read-as">
         <h3>How I read your question</h3>
         <ul>
+          {answer.chosen_meaning && (
+            <li className="chosen-meaning">{chosenMeaningText(answer.chosen_meaning)}</li>
+          )}
           {answer.how_i_read.map((line) => (
             <li key={line}>{line}</li>
           ))}
