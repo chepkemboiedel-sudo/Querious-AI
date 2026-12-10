@@ -141,9 +141,14 @@ class Alternative:
 
 @dataclass(frozen=True)
 class AmbiguityCheck:
-    """The check's outcome. ``ambiguous`` is true only when the user must choose (2-3 meanings)."""
+    """The check's outcome. ``ambiguous`` is true only when the user must choose (2-3 meanings).
+
+    ``model_flagged`` is the model's own ``ambiguous`` answer, kept as given, so the evaluation
+    can measure how often the model flags ambiguity (US-13). It decides nothing by itself.
+    """
 
     ambiguous: bool
+    model_flagged: bool
     alternatives: tuple[Alternative, ...]
     rejected: tuple[dict[str, Any], ...]  # each dropped alternative's issues, for the audit log
     model: str
@@ -271,6 +276,7 @@ def check_ambiguity(
     shown = kept[:MAX_ALTERNATIVES] if len(kept) >= MIN_ALTERNATIVES else []
     return AmbiguityCheck(
         ambiguous=bool(shown),
+        model_flagged=flag,
         alternatives=tuple(Alternative(i, interp, text) for i, (interp, text) in enumerate(shown, start=1)),
         rejected=tuple(rejected),
         model=provider.model_name,

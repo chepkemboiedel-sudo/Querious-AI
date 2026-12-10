@@ -144,11 +144,13 @@ class ClarificationEvent(_EventBase):
     ``id``, its structured ``interpretation`` and its templated ``measure``, ``grouping`` and
     ``time_period`` text. ``rejected`` lists each dropped alternative's validation issues
     (names and codes only, never row values). ``ambiguous`` is true only when the user is asked
-    to choose.
+    to choose; ``model_flagged`` is the model's own answer, which may be true even when fewer
+    than two valid meanings remained (US-13 measures clarification from it).
     """
 
     event_type: Literal["clarification"] = "clarification"
     ambiguous: bool
+    model_flagged: bool
     alternatives: list[dict[str, Any]] = Field(default_factory=list)
     rejected: list[dict[str, Any]] = Field(default_factory=list)
     model: str | None = None

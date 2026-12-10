@@ -285,7 +285,7 @@ def test_v3_clarification_events_round_trip(store: AuditStore) -> None:
     alternative = {"id": 1, "interpretation": {"source_table": "orders"}, "measure": "The total of amount",
                    "grouping": "city (customers)", "time_period": None}
     written = [
-        ClarificationEvent(question_id="q", ambiguous=True, alternatives=[alternative],
+        ClarificationEvent(question_id="q", ambiguous=True, model_flagged=True, alternatives=[alternative],
                            rejected=[{"index": 2, "issues": [{"field": "measure", "code": "unknown_column"}]}],
                            model="mock", prompt_version="ambiguity-v1"),
         ClarificationChoiceEvent(question_id="q", choice=1, interpretation={"source_table": "orders"},
@@ -317,8 +317,8 @@ def test_clarification_events_have_no_field_for_row_values() -> None:
 
     common = {"schema_version", "question_id", "attempt", "timestamp", "event_type"}
     assert set(ClarificationEvent.model_fields) == common | {
-        "ambiguous", "alternatives", "rejected", "model", "prompt_version"}
+        "ambiguous", "model_flagged", "alternatives", "rejected", "model", "prompt_version"}
     assert set(ClarificationChoiceEvent.model_fields) == common | {
         "choice", "interpretation", "valid", "issues"}
     with pytest.raises(ValidationError):
-        ClarificationEvent(question_id="q", ambiguous=False, rows=[[1]])
+        ClarificationEvent(question_id="q", ambiguous=False, model_flagged=False, rows=[[1]])

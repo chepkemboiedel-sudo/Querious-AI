@@ -286,7 +286,7 @@ def run_question(
     except ProviderError as exc:
         return run.fail("understanding", "provider", f"{exc.kind}: {exc}")
     run.audit.append(ClarificationEvent(
-        question_id=question_id, ambiguous=check.ambiguous,
+        question_id=question_id, ambiguous=check.ambiguous, model_flagged=check.model_flagged,
         alternatives=[a.for_audit() for a in check.alternatives], rejected=list(check.rejected),
         model=check.model, prompt_version=check.prompt_version))
     if check.ambiguous:

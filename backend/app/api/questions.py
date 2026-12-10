@@ -134,11 +134,14 @@ def _get(question_id: str) -> _Run:
 @router.get("/{question_id}")
 def status(question_id: str) -> dict:
     run = _get(question_id)
-    if not run.done.is_set():
-        return {"question_id": question_id, "state": "working", "stage": run.stage or "understanding"}
-    outcome = run.outcome
+    # Read the run under the lock that select() holds while it resets it, so a poll never sees
+    # a finished run whose outcome was just cleared for the next step.
+    with _lock:
+        done, outcome, stage = run.done.is_set(), run.outcome, run.stage
+    if not done:
+        return {"question_id": question_id, "state": "working", "stage": stage or "understanding"}
     if outcome is None:  # the run raised unexpectedly
-        return {"question_id": question_id, "state": "failed", "stage": run.stage,
+        return {"question_id": question_id, "state": "failed", "stage": stage,
                 "failure": {"reason": "internal", "message": "Something went wrong, so there is no answer.",
                             "tried": []}}
     if outcome.clarification is not None:
@@ -168,9 +171,10 @@ def select(question_id: str, body: SelectionIn) -> dict:
         if choice is not None and clarification.find(choice) is None:
             raise HTTPException(422, detail={"reason": "unknown_choice",
                                              "message": "That choice was not one of the meanings offered."})
-        # Accept the choice once: from here the run is working again.
-        run.outcome, run.stage = None, "understanding"
+        # Accept the choice once: from here the run is working again. Clear "done" before the
+        # outcome, under the lock status() reads with, so no poll sees a false failure.
         run.done.clear()
+        run.outcome, run.stage = None, "understanding"
     _worker.submit(_continue, question_id, run, clarification, choice)
     return {"question_id": question_id}
 

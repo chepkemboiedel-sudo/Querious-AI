@@ -87,13 +87,13 @@ def event_types(question_id: str) -> list[str]:
 
 def test_clear_question_has_no_alternatives(sample) -> None:
     result = check(CLEAR, sample)
-    assert result.ambiguous is False and result.alternatives == ()
+    assert result.ambiguous is False and result.model_flagged is False and result.alternatives == ()
     assert (result.model, result.prompt_version) == ("mock", PROMPT_VERSION)
 
 
 def test_revenue_by_region_offers_schema_valid_meanings_and_never_the_invalid_one(sample) -> None:
     result = check(AMBIGUOUS, sample)
-    assert result.ambiguous is True
+    assert result.ambiguous is True and result.model_flagged is True
     assert [a.id for a in result.alternatives] == [1, 2]
     shown = [a.interpretation.model_dump(mode="json") for a in result.alternatives]
     assert [s["group_by"][0]["column"] for s in shown] == ["city", "segment"]
@@ -175,6 +175,7 @@ def test_fewer_than_two_valid_meanings_is_not_offered_as_a_choice(sample) -> Non
     # One meaning the data can answer is not "more than one meaning": nothing to choose (H7).
     result = check({"ambiguous": True, "alternatives": [BY_CITY, BY_REGION]}, sample)
     assert result.ambiguous is False and result.alternatives == ()
+    assert result.model_flagged is True  # what the model said is kept for US-13
     assert len(result.rejected) == 1
 
 
@@ -256,7 +257,7 @@ def test_spy_zero_executions_before_a_selection(sample, execution_spy) -> None:
 def test_clarification_event_records_shown_and_dropped_alternatives(sample) -> None:
     run_question("q-rec", QUESTION, MockProvider([AMBIGUOUS]), today=TODAY)
     event = AuditStore().read("q-rec")[1].event
-    assert event.ambiguous is True and event.model == "mock" and event.prompt_version == PROMPT_VERSION
+    assert event.ambiguous is True and event.model_flagged is True and event.model == "mock" and event.prompt_version == PROMPT_VERSION
     assert [a["id"] for a in event.alternatives] == [1, 2]
     assert event.alternatives[0]["grouping"] == "city (customers)"
     assert event.rejected[0]["issues"][0]["code"] == "unknown_column"
@@ -411,3 +412,54 @@ def test_api_clear_question_is_not_waiting_for_a_choice(client, sample, api_mock
     question_id = ask(client, "What was the total amount by city in 2025?")
     assert settle(client, question_id)["state"] == "done"
     assert client.post(f"/questions/{question_id}/selection", json={"alternative_id": 1}).status_code == 409
+
+
+def test_model_flag_is_recorded_when_no_choice_is_offered(sample) -> None:
+    # The model flagged ambiguity but only one valid meaning remained: the user is not asked,
+    # and the audit log still shows what the model said (US-13; owner decision on #26).
+    run_question("q-flag", QUESTION, MockProvider([{"ambiguous": True, "alternatives": [BY_CITY, BY_REGION]},
+                                                   PLAN_BY_CITY]), today=TODAY)
+    event = AuditStore().read("q-flag")[1].event
+    assert (event.ambiguous, event.model_flagged, event.alternatives) == (False, True, [])
+    assert len(event.rejected) == 1
+
+
+def test_api_status_reads_the_run_under_the_selection_lock(client, sample, api_mock) -> None:
+    # The selection race (#26 review): status() must not read a run while select() resets it.
+    import threading
+
+    from app.api import questions as api
+
+    api_mock.add_response(AMBIGUOUS)
+    question_id = ask(client)
+    settle(client, question_id)
+    result: dict = {}
+    poll = threading.Thread(target=lambda: result.update(client.get(f"/questions/{question_id}").json()))
+    with api._lock:  # as select() holds it while it resets the run
+        poll.start()
+        poll.join(0.5)
+        assert poll.is_alive()  # the poll waits for the lock
+    poll.join(10)
+    assert result["state"] == "clarify"
+
+
+def test_api_selection_clears_done_before_the_outcome(client, sample, api_mock) -> None:
+    from app.api import questions as api
+
+    api_mock.add_response(AMBIGUOUS)
+    question_id = ask(client)
+    settle(client, question_id)
+    run = api._runs[question_id]
+    seen: list[tuple[bool, bool]] = []
+
+    class Spy(type(run.done)):
+        def clear(self) -> None:
+            seen.append((self.is_set(), run.outcome is not None))
+            super().clear()
+
+    spy = Spy()
+    spy.set()
+    run.done = spy
+    assert client.post(f"/questions/{question_id}/selection", json={"alternative_id": None}).status_code == 202
+    assert seen == [(True, True)]  # "done" was cleared while the old outcome was still there
+    assert settle(client, question_id)["failure"]["reason"] == "rephrase"
