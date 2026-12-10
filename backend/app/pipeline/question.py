@@ -50,6 +50,7 @@ from app.audit.events import (
 )
 from app.pipeline import loader
 from app.pipeline.ambiguity import Alternative, AmbiguityOutputError, check_ambiguity, revalidate
+from app.pipeline.checks import CheckOutcome, run_base_checks
 from app.pipeline.compiler import CompileError, CompiledQuery, compile_plan
 from app.pipeline.executor import NoActiveDatasetError, QueryError, QueryResult, run_select
 from app.pipeline.explain import explain_plan, summarize
@@ -85,11 +86,10 @@ REASONS = {
     "checks": "The result did not pass its checks, so there is no answer to show.",
 }
 
-#: A result check: gets the compiled query and the result, returns (name, passed, detail).
-ResultCheck = Callable[[CompiledQuery, QueryResult], tuple[str, bool, str | None]]
-
-#: Result checks run under the running stage. Empty until the base checks arrive (TMP-18).
-RESULT_CHECKS: list[ResultCheck] = []
+#: The result checks, run under the running stage: the base checks (TMP-18, Issue #28). Each
+#: returns one outcome; only ``failed`` blocks the answer, and nothing here retries (TMP-19).
+ResultChecks = Callable[[ValidatedPlan, CompiledQuery, QueryResult], list[CheckOutcome]]
+RESULT_CHECKS: ResultChecks = run_base_checks
 
 
 @dataclass(frozen=True)
@@ -223,13 +223,20 @@ class _Run:
         audit.append(ExecutionEvent(question_id=question_id, attempt=ATTEMPT,
                                     columns=list(result.columns), row_count=result.row_count,
                                     truncated=result.truncated, elapsed_ms=result.elapsed_ms))
+        try:
+            outcomes = RESULT_CHECKS(validated, compiled, result)
+        except (ValueError, OSError) as exc:  # the check configuration could not be read
+            outcomes = [CheckOutcome("base_checks", "unavailable",
+                                     f"The check configuration could not be read ({type(exc).__name__}).",
+                                     "unknown")]
         failed = []
-        for check in RESULT_CHECKS:
-            name, passed, detail = check(compiled, result)
-            audit.append(CheckResultEvent(question_id=question_id, attempt=ATTEMPT, check=name,
-                                          passed=passed, detail=detail))
-            if not passed:
-                failed.append(name)
+        for checked in outcomes:
+            audit.append(CheckResultEvent(
+                question_id=question_id, attempt=ATTEMPT, check=checked.check,
+                passed=checked.outcome in ("passed", "warning"), detail=checked.detail,
+                outcome=checked.outcome, config_version=checked.config_version))
+            if checked.blocks_release:
+                failed.append(checked.check)
         if failed:
             return fail("running", "checks", "Failed result checks: " + ", ".join(failed))
 

@@ -1,0 +1,29 @@
+# Base result checks and their starting thresholds (TMP-18, Issue #28; RC-03, RISK-02).
+#
+# Approved by the owner on Issue #28 (OD-5, 2026-12-10: "all recommendations"). Changing any
+# value here bumps `version`, which is recorded with every check outcome in the audit log.
+# The format is checked by backend/app/pipeline/checks/base.py (BaseChecksConfig).
+
+version: base-checks-v1
+
+checks:
+  # 0 rows, or an ungrouped aggregate whose measures are all NULL or a count of 0.
+  # Always a non-blocking warning; never a retry (POLICY P-8).
+  empty_result:
+    enabled: true
+
+  # Values of a percentage column must lie in [min, max]. A percentage column is one whose
+  # source column name contains one of `name_symbols`, or one of `name_words` as a word
+  # (case ignored). Checked for avg / min / max measures and plainly selected columns.
+  impossible_percentage:
+    enabled: true
+    name_symbols: ["%"]
+    name_words: ["percent", "percentage", "pct"]
+    min: 0
+    max: 100
+
+  # After the plan's joins, the rows of each table read by a sum / avg / count measure may be
+  # repeated at most `max_ratio` times on average. 1.0 = strict: any multiplication fails.
+  row_multiplication:
+    enabled: true
+    max_ratio: 1.0

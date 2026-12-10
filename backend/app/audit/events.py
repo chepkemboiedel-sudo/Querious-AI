@@ -29,6 +29,14 @@ Version 3 (ADR 0002, Issue #26) adds two types, for the ambiguity check (RC-20, 
 - ``clarification_choice``: the alternative the user chose (or none: "None of these,
   rephrase"), and whether it passed revalidation before planning.
 
+Version 4 (ADR 0003, Issue #28) adds two fields with defaults to ``check_result``, for the
+base result checks (RC-03, RISK-02):
+
+- ``outcome``: ``passed``, ``failed``, ``warning`` or ``unavailable`` (``null`` on older rows);
+- ``config_version``: the version of the check configuration that produced it.
+
+``passed`` stays, true for ``passed`` and ``warning``.
+
 Older rows read back with the new fields at their defaults.
 
 **Extending.** A new event type is a new model added to :data:`AuditEvent`; a new field on
@@ -58,7 +66,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
-EVENT_SCHEMA_VERSION = 3
+EVENT_SCHEMA_VERSION = 4
 
 # Same folder as the dataset (app.pipeline.storage). Read here directly because the audit
 # package does not import the pipeline (ARCHITECTURE Section 4).
@@ -108,12 +116,14 @@ class ErrorEvent(_EventBase):
 
 
 class CheckResultEvent(_EventBase):
-    """One result check and whether it passed."""
+    """One result check and whether it passed. v4: its one ``outcome`` and the config version."""
 
     event_type: Literal["check_result"] = "check_result"
     check: Text
     passed: bool
     detail: str | None = None
+    outcome: Literal["passed", "failed", "warning", "unavailable"] | None = None  # v4
+    config_version: str | None = None  # v4
 
 
 class CompiledQueryEvent(_EventBase):

@@ -18,6 +18,7 @@ from app.audit.events import AuditStore
 from app.llm.mock import MockProvider
 from app.llm.provider import ProviderError
 from app.pipeline import loader, question
+from app.pipeline.checks import CheckOutcome
 from app.pipeline.question import REASONS, STAGES, run_question
 from tests.conftest import FIXTURES
 
@@ -96,7 +97,7 @@ def test_no_step_waits_for_confirmation_between_validation_and_execution(sample)
     outcome = run_question("q-no-pause", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.answer is not None
     assert event_types("q-no-pause") == ["question", "clarification", "plan_attempt", "compiled_query",
-                                        "execution"]
+                                        "execution", "check_result", "check_result", "check_result"]
 
 
 def test_stage_endpoint_reports_the_current_stage(client, sample, use_mock, monkeypatch) -> None:
@@ -127,7 +128,7 @@ def test_every_step_writes_audit_events_with_plan_sql_model_and_fingerprint(clie
     wait(client, question_id)
     events = {s.event.event_type: s.event for s in AuditStore().read(question_id)}
     assert list(events) == ["question", "clarification", "plan_attempt", "compiled_query",
-                                        "execution"]
+                            "execution", "check_result"]
     assert events["question"].dataset_fingerprint == loader.active_dataset().fingerprint
     assert events["plan_attempt"].model == "mock-model"
     assert events["plan_attempt"].prompt_version
@@ -194,17 +195,19 @@ def test_database_error_is_audited_under_running(sample, monkeypatch) -> None:
 def test_result_checks_run_and_report_under_the_running_stage(sample, monkeypatch) -> None:
     stages: list[str] = []
 
-    def check(compiled, result):
-        return ("row_count_seen", True, f"stage={stages[-1]}")
+    def checks(validated, compiled, result):
+        return [CheckOutcome("row_count_seen", "passed", f"stage={stages[-1]}", "test-v1")]
 
-    monkeypatch.setattr(question, "RESULT_CHECKS", [check])
+    monkeypatch.setattr(question, "RESULT_CHECKS", checks)
     run_question("q-check", "Which cities?", MockProvider([CLEAR, PLAN]), on_stage=stages.append)
-    checks = [s.event for s in AuditStore().read("q-check") if s.event.event_type == "check_result"]
-    assert [(c.check, c.passed, c.detail) for c in checks] == [("row_count_seen", True, "stage=running")]
+    recorded = [s.event for s in AuditStore().read("q-check") if s.event.event_type == "check_result"]
+    assert [(c.check, c.passed, c.outcome, c.detail, c.config_version) for c in recorded] == [
+        ("row_count_seen", True, "passed", "stage=running", "test-v1")]
 
 
 def test_a_failed_result_check_returns_no_number(sample, monkeypatch) -> None:
-    monkeypatch.setattr(question, "RESULT_CHECKS", [lambda c, r: ("always_fails", False, None)])
+    monkeypatch.setattr(question, "RESULT_CHECKS",
+                        lambda v, c, r: [CheckOutcome("always_fails", "failed", None, "test-v1")])
     outcome = run_question("q-fail-check", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.answer is None and outcome.failure.reason == "checks"
     assert outcome.failure.stage == "running"
@@ -271,7 +274,7 @@ def test_events_endpoint_returns_the_audit_trail_after_the_run(client, sample, u
     wait(client, question_id)
     body = client.get(f"/questions/{question_id}/events").json()
     assert [e["event_type"] for e in body["events"]] == ["question", "clarification", "plan_attempt",
-                                                         "compiled_query", "execution"]
+                                                         "compiled_query", "execution", "check_result", "check_result", "check_result"]
     assert [e["sequence"] for e in body["events"]] == sorted(e["sequence"] for e in body["events"])
 
 
