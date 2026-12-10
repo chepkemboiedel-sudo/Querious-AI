@@ -7,8 +7,13 @@ result. Each records exactly one outcome:
 - ``warning``: released, non-blocking. An empty result is a warning, never a retry (POLICY P-8);
 - ``failed``: the result is not released and no number is shown (H5). This is the concrete
   signal the correction loop (TMP-19) will use (H6); there is no retry here;
-- ``unavailable``: the check could not run (for example its helper query failed). Recorded,
-  not blocking; the trust policy (TMP-24) will treat it.
+- ``unavailable``: the check could not run (its helper query failed, or the check itself raised
+  an error). Recorded, not blocking; the trust policy (TMP-24) will treat it.
+
+**The configuration must be valid to start (owner decision on #28, option C).** The backend
+loads ``base_checks.yaml`` at startup (``app.main``); a file that is missing, unreadable or
+malformed raises :class:`ChecksConfigError`, naming the file and the problem, and the backend
+does not start. Answers are never released without their checks.
 
 The checks and thresholds come from ``base_checks.yaml`` (owner decision on #28, OD-5); its
 ``version`` is recorded with every outcome. Messages name checks, columns, tables and the
@@ -38,7 +43,7 @@ from typing import Any, Literal
 
 import sqlglot
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
@@ -98,9 +103,32 @@ class BaseChecksConfig(_Strict):
     checks: _Checks
 
 
+class ChecksConfigError(RuntimeError):
+    """The check configuration is missing, unreadable or malformed. The backend must not start."""
+
+
+def _problem(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        return "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or '(file)'}: {e['msg']}"
+            for e in exc.errors(include_url=False, include_input=False, include_context=False))
+    if isinstance(exc, OSError):
+        return exc.strerror or type(exc).__name__
+    return str(exc).strip() or type(exc).__name__
+
+
 def load_config(path: Path | None = None) -> BaseChecksConfig:
-    """Read and validate the configuration. Raises ``ValueError`` if it is malformed."""
-    return _load(str(path or CONFIG_PATH))
+    """Read and validate the configuration (cached per path).
+
+    Raises :class:`ChecksConfigError`, naming the file and the problem, if it cannot be used.
+    """
+    target = Path(path or CONFIG_PATH)
+    try:
+        return _load(str(target))
+    except (OSError, yaml.YAMLError, ValidationError, ValueError) as exc:
+        raise ChecksConfigError(
+            f"The result check configuration {target} cannot be used, so Querious will not start: "
+            f"{_problem(exc)}") from None
 
 
 @lru_cache(maxsize=8)
@@ -279,10 +307,18 @@ BASE_CHECKS: dict[str, Check] = {
 
 def run_base_checks(validated: ValidatedPlan, compiled: CompiledQuery, result: QueryResult,
                     config: BaseChecksConfig | None = None) -> list[CheckOutcome]:
-    """Run every enabled base check, in configuration order. Each returns exactly one outcome."""
+    """Run every enabled base check, in configuration order. Each returns exactly one outcome.
+
+    An error inside one check is that check's ``unavailable`` outcome; the others still run.
+    """
     config = config or load_config()
     outcomes = []
     for name, check in BASE_CHECKS.items():
-        if getattr(config.checks, name).enabled:
+        if not getattr(config.checks, name).enabled:
+            continue
+        try:
             outcomes.append(check(validated, compiled, result, config))
+        except Exception as exc:  # noqa: BLE001 - recorded as this check's outcome, never dropped
+            outcomes.append(CheckOutcome(name, "unavailable",
+                                         f"The check could not run ({type(exc).__name__}).", config.version))
     return outcomes

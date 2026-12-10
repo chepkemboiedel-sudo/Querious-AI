@@ -223,12 +223,9 @@ class _Run:
         audit.append(ExecutionEvent(question_id=question_id, attempt=ATTEMPT,
                                     columns=list(result.columns), row_count=result.row_count,
                                     truncated=result.truncated, elapsed_ms=result.elapsed_ms))
-        try:
-            outcomes = RESULT_CHECKS(validated, compiled, result)
-        except (ValueError, OSError) as exc:  # the check configuration could not be read
-            outcomes = [CheckOutcome("base_checks", "unavailable",
-                                     f"The check configuration could not be read ({type(exc).__name__}).",
-                                     "unknown")]
+        # The configuration was validated at startup (app.main); each check's own errors are
+        # recorded as that check's outcome inside run_base_checks.
+        outcomes = RESULT_CHECKS(validated, compiled, result)
         failed = []
         for checked in outcomes:
             audit.append(CheckResultEvent(

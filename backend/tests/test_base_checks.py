@@ -20,6 +20,7 @@ from app.pipeline import loader, question
 from app.pipeline.checks import base
 from app.pipeline.checks.base import (
     BaseChecksConfig,
+    ChecksConfigError,
     empty_result,
     helper_sql,
     impossible_percentage,
@@ -89,10 +90,44 @@ def test_starting_checks_and_thresholds_come_from_configuration() -> None:
     assert CONFIG.checks.empty_result.enabled
 
 
+def test_the_committed_configuration_loads() -> None:
+    # The file shipped in the repo is valid, so the backend starts (owner decision on #28, C).
+    base._load.cache_clear()
+    loaded = load_config()
+    assert loaded == CONFIG and loaded.version == "base-checks-v1"
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as client:  # runs startup
+        assert client.get("/health").json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize(("content", "problem"), [
+    ("version: x\nchecks:\n  empty_result: {enabled: true}\n", "checks.impossible_percentage: Field required"),
+    ("version: [unclosed\n", "while parsing"),
+    (None, "No such file or directory"),
+])
+def test_an_unusable_configuration_stops_startup(tmp_path, monkeypatch, content, problem) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    bad = tmp_path / "base_checks.yaml"
+    if content is not None:
+        bad.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(base, "CONFIG_PATH", bad)
+    with pytest.raises(ChecksConfigError) as error:
+        with TestClient(app):
+            pass  # startup must fail before anything is served
+    message = str(error.value)
+    assert str(bad) in message and problem in message and "will not start" in message
+
+
 def test_malformed_configuration_is_refused(tmp_path) -> None:
     bad = tmp_path / "checks.yaml"
     bad.write_text("version: x\nchecks:\n  empty_result: {enabled: true}\n", encoding="utf-8")
-    with pytest.raises(ValueError):
+    with pytest.raises(ChecksConfigError):
         load_config(bad)
     with pytest.raises(ValueError):
         config(impossible_percentage__min=200)
@@ -324,15 +359,32 @@ def test_an_unavailable_check_does_not_block(sample, monkeypatch) -> None:
     assert (events["row_multiplication"].outcome, events["row_multiplication"].passed) == ("unavailable", False)
 
 
-def test_an_unreadable_configuration_is_recorded_as_unavailable(sample, monkeypatch) -> None:
-    def unreadable(*args, **kwargs):
-        raise ValueError("bad config")
+def test_an_error_inside_one_check_is_that_checks_outcome(sample, monkeypatch) -> None:
+    # Narrow error handling (owner decision on #28): a check that raises is recorded as its own
+    # "unavailable" outcome; the other checks still run and are recorded.
+    def broken(*args, **kwargs):
+        raise ValueError("unexpected")
 
-    monkeypatch.setattr(question, "RESULT_CHECKS", unreadable)
-    outcome = run_question("q-noconfig", "Total by city?", MockProvider([CLEAR, SUM_BY_CITY]), today=TODAY)
+    monkeypatch.setitem(base.BASE_CHECKS, "impossible_percentage", broken)
+    outcome = run_question("q-broken", "Total by city?", MockProvider([CLEAR, SUM_BY_CITY]), today=TODAY)
     assert outcome.answer is not None
-    event = [s.event for s in AuditStore().read("q-noconfig") if s.event.event_type == "check_result"][0]
-    assert (event.check, event.outcome) == ("base_checks", "unavailable")
+    events = [s.event for s in AuditStore().read("q-broken") if s.event.event_type == "check_result"]
+    assert [(e.check, e.outcome) for e in events] == [
+        ("empty_result", "passed"), ("impossible_percentage", "unavailable"), ("row_multiplication", "passed")]
+    assert events[1].detail == "The check could not run (ValueError)."
+
+
+def test_a_failed_outcome_is_kept_when_another_check_raises(sample, monkeypatch) -> None:
+    def broken(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setitem(base.BASE_CHECKS, "empty_result", broken)
+    outcome = run_question("q-keep", "Customers per segment?",
+                           MockProvider([CLEAR, COUNT_CUSTOMERS_VIA_ORDERS]), today=TODAY)
+    assert outcome.answer is None and outcome.failure.reason == "checks"
+    events = [s.event for s in AuditStore().read("q-keep") if s.event.event_type == "check_result"]
+    assert [(e.check, e.outcome) for e in events] == [
+        ("empty_result", "unavailable"), ("impossible_percentage", "passed"), ("row_multiplication", "failed")]
 
 
 def test_no_model_judges_the_result() -> None:
