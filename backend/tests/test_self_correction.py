@@ -231,7 +231,7 @@ def test_an_unavailable_check_does_not_trigger_a_retry(sample, monkeypatch) -> N
 def test_a_provider_failure_does_not_trigger_a_retry(sample) -> None:
     mock = MockProvider([CLEAR, MALFORMED, ProviderError("unavailable", "down"), PLAN])
     outcome = run_question("q-down", "Which cities?", mock, today=TODAY)
-    assert outcome.answer is None and outcome.failure.reason == "provider"
+    assert outcome.answer is None and outcome.failure.reason == "service_unavailable"
     assert outcome.attempts == 2 and len(mock.calls) == 3
 
 

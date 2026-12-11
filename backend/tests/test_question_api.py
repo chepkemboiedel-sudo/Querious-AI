@@ -167,7 +167,7 @@ def test_failures_are_audited_with_their_stage(sample, execution_spy) -> None:
 def test_provider_failure_is_audited_and_runs_nothing(sample, execution_spy) -> None:
     outcome = run_question("q-down", "Which cities?",
                            MockProvider([CLEAR, ProviderError("unavailable", "service down")]))
-    assert outcome.failure.reason == "provider"
+    assert outcome.failure.reason == "service_unavailable"
     assert event_types("q-down") == ["question", "clarification", "plan_attempt", "error"]
     execution_spy.assert_nothing_ran()
 
@@ -176,7 +176,7 @@ def test_missing_key_is_audited_and_never_shown(client, sample, monkeypatch) -> 
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("QUERIOUS_LLM_MODEL", "some-model")
     body = wait(client, ask(client))  # the real factory: Gemini from the environment
-    assert body["state"] == "failed" and body["failure"]["reason"] == "provider"
+    assert body["state"] == "failed" and body["failure"]["reason"] == "service_not_configured"
     # The ambiguity check is the first model call, so the missing key shows there (#26).
     assert AuditStore().read(body["question_id"])[-1].event.stage == "understanding"
 
