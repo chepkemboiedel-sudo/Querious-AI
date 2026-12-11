@@ -6,7 +6,9 @@ RC-09, RC-11, RC-20, US-03, US-04; H7; AR-12.
   ``question_id`` at once.
 - ``GET /questions/{question_id}`` reports the current stage (understanding, planning,
   checking, running), and from planning on the current ``attempt`` with ``max_attempts`` (3),
-  for "Attempt n of 3" (TMP-19, Issue #10). The browser polls it about every 500 ms (OD-6). When the run has
+  for "Attempt n of 3" (TMP-19, Issue #10). The browser polls it about every 500 ms (OD-6).
+  A failed run also reports each attempt's outcome (``attempts``: attempt, stage, reason,
+  ``ran_query``) and ``queries_run``, for the failure screen (Issue #30). When the run has
   finished it also holds the answer (headline, summary, interpretation, table) or the
   failure reason and what was tried. It never holds SQL or the raw plan (RC-13), so the
   browser never receives SQL before it runs.
@@ -163,10 +165,13 @@ def status(question_id: str) -> dict:
                                  for a in outcome.clarification.alternatives]}
     if outcome.failure is not None:
         failure = asdict(outcome.failure)
-        # The attempt count sits beside the failure, never in it: the failure holds no number (H5).
+        # Attempt numbers and counts sit beside the failure, never in it: the failure holds no
+        # number (H5). They describe the run (screen 8's attempt list), not the data.
         attempts = failure.pop("attempts")
         return {"question_id": question_id, "state": "failed", "stage": failure.pop("stage"),
-                "attempt": attempts or None, "max_attempts": MAX_ATTEMPTS, "failure": failure}
+                "attempt": attempts or None, "max_attempts": MAX_ATTEMPTS,
+                "attempts": [asdict(record) for record in outcome.attempt_log],
+                "queries_run": outcome.queries_run, "failure": failure}
     answer: dict[str, Any] = asdict(outcome.answer)
     return jsonable_encoder({"question_id": question_id, "state": "done", "stage": "running",
                              "answer": answer})

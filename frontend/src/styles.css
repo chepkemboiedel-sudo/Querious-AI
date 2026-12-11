@@ -973,3 +973,96 @@ td {
   padding: 0 20px;
   font-size: 16px;
 }
+
+/* Screen 8: Honest failure and the AI-service-unavailable state (Issue #30, prototype flow E). */
+.failure-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.failure {
+  border-color: #e6b3a3;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.failure p {
+  margin: 0;
+}
+
+.failure-eyebrow {
+  color: #8c2f17;
+}
+
+.failure-title {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 600;
+  color: #7a2b16;
+}
+
+.failure-retry {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 20px;
+}
+
+.failure-actions,
+.failure-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.failure-actions .secondary-button,
+.failure-suggestions .secondary-button {
+  min-height: 42px;
+}
+
+.failure-details {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.failure-details p {
+  margin: 0;
+}
+
+.failure-subtitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.failure-attempts {
+  list-style: none;
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid #e3e8ee;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.failure-attempts li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #e6b3a3;
+  background: #fdf6f3;
+  font-size: 13px;
+}
+
+.failure-attempts li.attempt-ran {
+  border-color: #c9a227;
+  background: #fdf9ec;
+}
+
+.attempt-head {
+  font-weight: 600;
+}

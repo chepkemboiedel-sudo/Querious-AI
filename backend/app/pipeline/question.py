@@ -91,7 +91,7 @@ from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_
 Stage = Literal["understanding", "planning", "checking", "running"]
 STAGES: tuple[Stage, ...] = ("understanding", "planning", "checking", "running")
 
-__all__ = ["Answer", "Clarification", "Failure", "MAX_ATTEMPTS", "Outcome", "ProviderFactory",
+__all__ = ["Answer", "AttemptRecord", "Clarification", "Failure", "MAX_ATTEMPTS", "Outcome", "ProviderFactory",
            "REASONS", "RESULT_CHECKS", "STAGES", "Stage", "continue_question", "default_provider",
            "run_question"]
 
@@ -130,6 +130,38 @@ REASONS = {
     "query": "The query did not finish on your data, so there is no answer to show.",
     "checks": "The result did not pass its checks, so there is no answer to show.",
 }
+
+#: The same reasons, worded for a run in which at least one attempt ran a query, so they never
+#: claim that nothing was run (Issue #30, from the #29 review). The failure screen also says
+#: how many attempts ran a query.
+REASONS_AFTER_RUN = {
+    "provider": "The AI planning service stopped answering, so there is no answer to show.",
+    "service_unavailable": "The AI planning service stopped answering, so there is no answer to show. "
+                           "Try again in a moment.",
+    "service_rate_limited": "The AI planning service is busy and refused more requests for now, so there "
+                            "is no answer to show. Wait a minute, then try again.",
+    "service_not_configured": "The AI planning service is no longer set up on this computer, so there is "
+                              "no answer to show.",
+    "plan_invalid": "Querious could not turn your question into a plan it can check, so there is no "
+                    "answer to show.",
+    "plan_rejected": "The plan for your question did not pass the checks, so there is no answer to show.",
+    "compile": "The checked plan could not be turned into a safe query, so there is no answer to show.",
+}
+
+
+@dataclass(frozen=True)
+class AttemptRecord:
+    """How one planning attempt ended, for the failure screen's attempt list (Issue #30).
+
+    ``reason`` is a fixed reason code (or ``answered``); ``ran_query`` says whether the attempt
+    reached the database. No values from the data (H5).
+    """
+
+    attempt: int
+    stage: Stage
+    reason: str
+    ran_query: bool
+
 
 #: Failures about the question itself: these come with a rephrasing suggestion.
 REPHRASED = frozenset({"data_change", "forecast", "causal", "unsupported", "missing_data",
@@ -204,6 +236,12 @@ class Outcome:
     clarification: Clarification | None = None
     stages: list[Stage] = field(default_factory=list)
     attempts: int = 0  # planning attempts made
+    attempt_log: list[AttemptRecord] = field(default_factory=list)  # how each attempt ended
+
+    @property
+    def queries_run(self) -> int:
+        """How many attempts ran a query on the data (reached the running stage)."""
+        return sum(1 for record in self.attempt_log if record.ran_query)
 
 
 @dataclass(frozen=True)
@@ -230,6 +268,7 @@ class _Run:
         self.chosen_meaning: dict[str, str | None] | None = None
         self.attempt = 1  # the attempt events are written under
         self.tables: list[Any] = []  # the active dataset's tables, for rephrasing suggestions
+        self._ran_query = False  # whether the current attempt's query reached the database
 
     def stage(self, name: Stage) -> None:
         self.outcome.stages.append(name)
@@ -240,7 +279,10 @@ class _Run:
         """Stop with ``reason``. ``error`` is audited; ``None`` means nothing went wrong to record."""
         self.record_error(name, reason, error)
         suggestion = suggest(reason, self.tables) if reason in REPHRASED else None
-        self.outcome.failure = Failure(reason, REASONS[reason], name, tuple(self.outcome.stages),
+        message = REASONS[reason]
+        if self.outcome.queries_run and reason in REASONS_AFTER_RUN:
+            message = REASONS_AFTER_RUN[reason]  # never "nothing was run" after a query ran
+        self.outcome.failure = Failure(reason, message, name, tuple(self.outcome.stages),
                                        self.outcome.attempts, suggestion.text if suggestion else None)
         return self.outcome
 
@@ -267,7 +309,13 @@ class _Run:
                 self.on_attempt(attempt)
             result = self._attempt(question, summary, semantic, model, interpretation, feedback)
             if isinstance(result, Outcome):
+                ended = result.failure
+                self.outcome.attempt_log.append(AttemptRecord(
+                    attempt, ended.stage if ended else "running", ended.reason if ended else "answered",
+                    ran_query=ended is None or self._ran_query))
                 return result
+            self.outcome.attempt_log.append(AttemptRecord(attempt, result.stage, result.reason,
+                                                          ran_query=result.stage == "running"))
             failed.append(result)
             if attempt == MAX_ATTEMPTS:  # the third failure: honest failure, no number (H5, H6)
                 if _missing_data(failed):
@@ -289,6 +337,7 @@ class _Run:
                  interpretation: dict[str, Any] | None,
                  feedback: PlanValidationError | PlanSchemaError | str | None) -> Outcome | _Retry:
         question_id, audit, fail, attempt = self.question_id, self.audit, self.fail, self.attempt
+        self._ran_query = False  # set once this attempt's query has reached the database
 
         # --- planning -------------------------------------------------------------------
         self.stage("planning")
@@ -329,11 +378,13 @@ class _Run:
         # --- running (no confirmation step before this) --------------------------------------
         self.stage("running")
         try:
+            self._ran_query = True
             result = run_select(compiled.sql)
         except QueryError as exc:
             # The full error is audited; the model gets it with literal values removed (H4).
             return self._signal("running", "query", str(exc), str(exc))
         except (UnsafeSQLError, NoActiveDatasetError) as exc:
+            self._ran_query = False  # refused before reaching the data
             return fail("running", "query", str(exc))
         audit.append(ExecutionEvent(question_id=question_id, attempt=attempt,
                                     columns=list(result.columns), row_count=result.row_count,
