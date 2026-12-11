@@ -42,6 +42,27 @@ const CAPABILITY: Record<string, string> = {
 };
 const SERVICE_CAPABILITY = "Not reached: the AI service did not answer.";
 const DEFAULT_CAPABILITY = "Not reached.";
+// When an earlier attempt already ran a query, these replace the lines above that would
+// wrongly say the check was never reached or the question never matched.
+const SERVICE_AFTER_A_QUERY =
+  "Supported operation: an earlier attempt ran a query, then the AI service stopped answering.";
+const PLAN_AFTER_A_QUERY =
+  "Supported operation: an earlier attempt ran a query, but no later plan passed its checks.";
+const PLAN_REASONS = new Set(["plan_invalid", "plan_rejected", "compile"]);
+
+/** How many attempts ran a query on the data. */
+function queriesRun(status: Failed): number {
+  return status.queries_run ?? (status.attempts ?? []).filter((a) => a.ran_query).length;
+}
+
+/** The capability line, which never contradicts the attempt list. */
+export function capabilityLine(status: Failed): string {
+  const reason = status.failure.reason;
+  const ran = queriesRun(status) > 0;
+  if (SERVICE.has(reason)) return ran ? SERVICE_AFTER_A_QUERY : SERVICE_CAPABILITY;
+  if (ran && PLAN_REASONS.has(reason)) return PLAN_AFTER_A_QUERY;
+  return CAPABILITY[reason] ?? DEFAULT_CAPABILITY;
+}
 
 // How each attempt ended, in words.
 const ATTEMPT_REASON: Record<string, string> = {
@@ -65,7 +86,7 @@ export function attemptOutcome(record: AttemptRecord): string {
 /** "What I tried", from the attempts the run made and how many ran a query. */
 export function whatITried(status: Failed): string {
   const attempts = status.attempts ?? [];
-  const ran = status.queries_run ?? attempts.filter((a) => a.ran_query).length;
+  const ran = queriesRun(status);
   if (attempts.length === 0) {
     return SERVICE.has(status.failure.reason)
       ? "Stopped while understanding the question. No plan was made and no query was run."
@@ -131,7 +152,7 @@ export default function FailureScreen({ question, status, onRephrase, onTryAgain
           What I tried
         </h2>
         <p className="small">
-          <b>Capability check:</b> {service ? SERVICE_CAPABILITY : (CAPABILITY[failure.reason] ?? DEFAULT_CAPABILITY)}
+          <b>Capability check:</b> {capabilityLine(status)}
         </p>
         <p className="small" data-testid="what-i-tried">
           {whatITried(status)}

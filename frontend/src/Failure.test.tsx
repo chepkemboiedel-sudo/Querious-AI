@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import type { QuestionStatus } from "./api";
-import FailureScreen, { whatITried } from "./components/FailureScreen";
+import FailureScreen, { capabilityLine, whatITried } from "./components/FailureScreen";
 import { SAMPLE, SAMPLE_TERMS, mockApi } from "./test-helpers";
 
 afterEach(() => {
@@ -136,6 +136,46 @@ describe("Screen 8: Honest failure", () => {
     fireEvent.click(screen.getByRole("button", { name: "See what’s in the data" }));
     expect(onRephrase).toHaveBeenCalled();
     expect(onSeeData).toHaveBeenCalled();
+  });
+});
+
+describe("The capability line after an earlier attempt ran a query (#29 review, findings 1 and 5)", () => {
+  const RAN = { attempt: 1, stage: "running" as const, reason: "checks", ran_query: true };
+
+  it("an AI-service failure on a later attempt does not say Not reached", () => {
+    const status = failed(
+      "service_unavailable",
+      "The AI planning service stopped answering, so there is no answer to show. Try again in a moment.",
+      {
+        stage: "planning",
+        attempt: 2,
+        queries_run: 1,
+        attempts: [RAN, { attempt: 2, stage: "planning", reason: "service_unavailable", ran_query: false }],
+      },
+    );
+    const { view } = renderFailure(status);
+    expect(screen.getByText(/an earlier attempt ran a query, then the AI service stopped answering/)).toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/Not reached/);
+    expect(screen.getByTestId("what-i-tried")).toHaveTextContent("2 planning attempts. 1 of them ran a query on your data.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("a plan rejected after an earlier attempt ran does not say the question could not be matched", () => {
+    const { view } = renderFailure(CASES.checks);
+    expect(screen.getByText("Supported operation: an earlier attempt ran a query, but no later plan passed its checks.")).toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/Could not match the question/);
+  });
+
+  it.each(["plan_invalid", "plan_rejected", "compile"])("%s after a query uses the after-a-query wording", (reason) => {
+    const status = failed(reason, "…so there is no answer to show.", { queries_run: 1, attempts: [RAN] });
+    expect(capabilityLine(status)).toMatch(/^Supported operation: an earlier attempt ran a query/);
+  });
+
+  it("keeps the original lines when no attempt ran a query", () => {
+    expect(capabilityLine(CASES.service_unavailable)).toBe("Not reached: the AI service did not answer.");
+    expect(capabilityLine({ ...CASES.missing_data, failure: { ...CASES.missing_data.failure, reason: "plan_rejected" } })).toBe(
+      "Could not match the question to supported operations on this data.",
+    );
   });
 });
 
