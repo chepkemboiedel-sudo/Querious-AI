@@ -304,12 +304,42 @@ def test_a_join_that_leaves_rows_out_gives_a_warning(dataset, name) -> None:
     assert outcome.detail == "Some rows of 'orders' have no match in the join, so the total of 'total' leaves them out."
 
 
-def test_a_filter_on_the_joined_table_has_no_join_free_total(dataset, execution_spy) -> None:
-    dataset("orphan")
-    raw = plan(joins=JOIN, aggregations=[agg("sum", alias="total")],
-               filters=[{"kind": "compare", "column": CITY, "op": "=", "value": "City 1"}])
+FILTERED_BY_CITY = plan(joins=JOIN, aggregations=[agg("sum", alias="total")],
+                       filters=[{"kind": "compare", "column": CITY, "op": "=", "value": "City 1"}])
+
+
+@pytest.mark.parametrize(("name", "expected"), [("clean", "passed"), ("orphan", "passed"), ("fanout", "failed")])
+def test_a_filter_on_the_joined_table_is_recounted_with_a_semi_join(dataset, execution_spy, name, expected) -> None:
+    # Owner decision on #33 (a): "total amount for customers in City X" is recounted from
+    # orders alone, keeping only the orders whose customer_id is among the filtered customers.
+    dataset(name)
+    outcome = run(FILTERED_BY_CITY, "reconciliation")
+    assert outcome.outcome == expected
+    helpers = [sql for purpose, sql in execution_spy.statements if purpose == "helper"]
+    assert any(" IN (SELECT " in sql.upper() for sql in helpers)
+
+
+def test_a_filter_with_no_direct_join_cannot_be_recounted(dataset, monkeypatch) -> None:
+    dataset("clean")
+
+    def no_direct_join(ctx, table, other):
+        raise high._CannotRecount
+
+    monkeypatch.setattr(high, "_join_keys", no_direct_join)
+    outcome = run(FILTERED_BY_CITY, "reconciliation")
+    assert (outcome.outcome, outcome.detail) == (
+        "unavailable", "The totals of this plan cannot be recounted independently.")
+
+
+@pytest.mark.parametrize("name", ["clean", "fanout"])
+def test_only_the_sum_and_count_measures_are_recounted(dataset, name) -> None:
+    # Owner decision on #33 (d): a joined plan that mixes sum with avg recounts the sum.
+    dataset(name)
+    raw = plan(joins=JOIN, aggregations=[agg("sum", alias="total"), agg("avg", alias="mean")])
     outcome = run(raw, "reconciliation")
-    assert outcome.outcome == "passed" and outcome.detail.startswith("Nothing to reconcile")
+    assert outcome.outcome == ("passed" if name == "clean" else "failed")
+    if name == "fanout":
+        assert "'total'" in outcome.detail and "'mean'" not in outcome.detail
 
 
 def test_a_term_matches_its_definition(dataset) -> None:
@@ -324,23 +354,55 @@ def test_a_term_that_does_not_match_its_definition_fails(dataset) -> None:
     assert outcome.detail == "The term 'active customer' does not match its definition when counted independently."
 
 
+PARTIAL_GROUPS = ("The groups of 'total' could not be checked against its total, because the answer shows "
+                  "only some of the groups.")
+BY_CATEGORY = plan(columns=[col("orders", "category")], aggregations=[agg("sum", alias="total")],
+                   group_by=[col("orders", "category")])
+
+
+def test_a_top_n_answer_gives_a_warning_not_a_pass(dataset) -> None:
+    # Owner decision on #33 (c): shown, recorded as not checked against the total.
+    dataset("clean")
+    top = {**BY_CATEGORY, "order_by": [{"alias": "total", "direction": "desc"}], "limit": 1}
+    assert (run(top, "reconciliation").outcome, run(top, "reconciliation").detail) == ("warning", PARTIAL_GROUPS)
+
+
+def test_a_truncated_result_gives_a_warning_not_a_pass(dataset) -> None:
+    dataset("clean")
+    outcome = run(BY_CATEGORY, "reconciliation", result=fake(["category", "total"], [("Home", 1.0)], truncated=True))
+    assert (outcome.outcome, outcome.detail) == ("warning", PARTIAL_GROUPS)
+
+
+GROUPED_TERM = {**TERM, "group_by": [CITY], "columns": [CITY]}
+FILTERED_TERM = {**TERM, "filters": [{"kind": "compare", "column": CITY, "op": "=", "value": "City 1"}]}
+
+
 @pytest.mark.parametrize("raw", [
     plan(joins=JOIN, columns=[CITY], aggregations=[agg("avg", alias="mean")], group_by=[CITY]),  # not additive
-    plan(columns=[col("orders", "category")], aggregations=[agg("sum", alias="total")],
-         group_by=[col("orders", "category")], order_by=[{"alias": "total", "direction": "desc"}], limit=1),
+    GROUPED_TERM, FILTERED_TERM,                                                               # decision (b)
 ])
-def test_what_cannot_be_recounted_is_said_plainly(dataset, raw) -> None:
+def test_where_reconciliation_does_not_apply_it_is_not_required(dataset, raw) -> None:
+    from app.pipeline.risk import classify
+
     dataset("clean")
+    validated, _, tables = prepare(raw)
+    [entry] = [c for c in classify(validated, tables=tables).checks if c.check == "reconciliation"]
+    assert not entry.applicable and not entry.mandatory
     outcome = run(raw, "reconciliation")
-    assert outcome.outcome == "passed" and outcome.detail.startswith("Nothing to reconcile")
+    assert outcome.outcome == "passed" and outcome.detail.startswith("Not applicable")
 
 
-def test_a_truncated_result_is_not_added_up(dataset) -> None:
+@pytest.mark.parametrize("raw", [SUM_BY_CITY, COUNT_BY_SEGMENT, SUM_JOINED, SUM_ALONE, TERM, GROUPED_TERM,
+                                 FILTERED_TERM, FILTERED_BY_CITY, BY_CATEGORY,
+                                 plan(joins=JOIN, aggregations=[agg("max", alias="m")])])
+def test_the_registry_and_the_check_agree_on_where_reconciliation_applies(dataset, raw) -> None:
+    from app.pipeline.risk import classify
+
     dataset("clean")
-    raw = plan(columns=[col("orders", "category")], aggregations=[agg("sum", alias="total")],
-               group_by=[col("orders", "category")])
-    outcome = run(raw, "reconciliation", result=fake(["category", "total"], [("Home", 1.0)], truncated=True))
-    assert outcome.outcome == "passed" and outcome.detail.startswith("Nothing to reconcile")
+    validated, _, tables = prepare(raw)
+    [entry] = [c for c in classify(validated, tables=tables).checks if c.check == "reconciliation"]
+    outcome = run(raw, "reconciliation")
+    assert entry.applicable == (not (outcome.detail or "").startswith("Not applicable"))
 
 
 def test_reconciliation_is_unavailable_when_its_helper_fails(dataset, monkeypatch) -> None:
@@ -355,9 +417,25 @@ def test_reconciliation_is_unavailable_when_its_helper_fails(dataset, monkeypatc
 
 def test_each_reconciliation_part_can_be_turned_off(dataset, execution_spy) -> None:
     dataset("fanout")
+    # Group totals off: the join total still runs and sees the fan-out.
+    assert run(SUM_BY_CITY, "reconciliation", config=config(reconciliation__group_totals=False)).outcome == "failed"
+    # Every part that applies is off: a required recount that is turned off is not a pass.
     off = config(reconciliation__group_totals=False, reconciliation__join_totals=False)
     outcome = run(SUM_JOINED, "reconciliation", config=off)
-    assert outcome.outcome == "passed" and outcome.detail.startswith("Nothing to reconcile")
+    assert (outcome.outcome, outcome.detail) == ("unavailable", "The check is turned off in the configuration.")
+
+
+def test_an_error_while_preparing_the_checks_makes_each_unavailable(dataset, monkeypatch) -> None:
+    dataset("clean")
+    validated, compiled, tables = prepare(SUM_BY_CITY)
+    result = run_select(compiled.sql)
+
+    def broken(*args, **kwargs):
+        raise ValueError("unexpected")
+
+    monkeypatch.setattr(high, "_Context", broken)
+    outcomes = run_high_checks(validated, compiled, result, tables, list(HIGH_CHECKS), None, CONFIG)
+    assert [(o.check, o.outcome) for o in outcomes] == [(name, "unavailable") for name in HIGH_CHECKS]
 
 
 # --- chosen_meaning (plan only) ---------------------------------------------------------------
@@ -521,6 +599,5 @@ def test_an_error_inside_a_high_check_is_its_unavailable_outcome(dataset, monkey
 def test_high_checks_call_no_model() -> None:
     tree = ast.parse(Path(high.__file__).read_text(encoding="utf-8"))
     modules = {n.module for n in ast.walk(tree) if isinstance(n, (ast.ImportFrom,)) and n.module}
-    # ``app.pipeline.ambiguity`` is imported for the Interpretation shape only; no provider.
-    assert not any(m.startswith(("app.llm", "app.pipeline.planner")) for m in modules)
+    assert not any(m.startswith(("app.llm", "app.pipeline.planner", "app.pipeline.ambiguity")) for m in modules)
     assert question.HIGH_RESULT_CHECKS is run_high_checks

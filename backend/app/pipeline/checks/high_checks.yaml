@@ -23,11 +23,14 @@ checks:
     max_unmatched_share: 0.0
     max_blank_key_share: 0.0
 
-  # Independent aggregate reconciliation, each part on or off:
-  # - group_totals: the groups of a sum or count add up to the ungrouped total;
-  # - join_totals: a sum or count over one table is the same with and without the join
-  #   (larger with the join = failed; smaller = warning);
-  # - term_definition: an ungrouped term recounted independently from its definition.
+  # Independent aggregate reconciliation, each part on or off (a required recount whose parts
+  # are all off is recorded as unavailable, not passed):
+  # - group_totals: the groups of a sum or count add up to the ungrouped total; a top-N or
+  #   truncated answer gives a warning that the groups could not be checked;
+  # - join_totals: a sum or count is the same from its own table alone, with a filter on a
+  #   joined table as a semi-join (larger with the join = failed; smaller = warning);
+  # - term_definition: an ungrouped, unfiltered term recounted from its definition.
+  # Owner decision on #33 (review finding): grouped or filtered terms are not required.
   # Counts must match exactly; sums may differ by `sum_relative_tolerance` (rounding only).
   reconciliation:
     enabled: true

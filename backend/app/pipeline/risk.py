@@ -39,6 +39,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from app.pipeline.checks.base import BaseChecksConfig, is_percentage_column, load_config
+from app.pipeline.checks.high import reconciliation_applies
 from app.pipeline.ir import AggregateMeasure, BetweenFilter, CompareFilter, MetricMeasure, RelativeDateFilter
 from app.pipeline.validator import ValidatedPlan
 
@@ -132,13 +133,8 @@ class _Facts:
         return False
 
     def reconcilable(self) -> bool:
-        """A sum or count that groups rows or uses a join can be recounted; so can a term."""
-        additive = any(
-            (isinstance(m, AggregateMeasure) and m.function in ("sum", "count"))
-            or (isinstance(m, MetricMeasure) and self.validated.metrics[m.name].aggregation in ("sum", "count"))
-            for m in self.plan.aggregations)
-        grouped = bool(self.plan.group_by) or self.plan.time_bucket is not None
-        return (additive and (grouped or bool(self.validated.joins))) or bool(self.validated.terms)
+        """The reconciliation check's own rule (one source, so the two always agree)."""
+        return reconciliation_applies(self.validated)
 
     def date_filtered(self) -> bool:
         for f in self.plan.filters:
@@ -261,9 +257,10 @@ REGISTRY: tuple[RegistryEntry, ...] = (
                   implemented=True),
     RegistryEntry("reconciliation", HIGH_ONLY,
                   _when(_Facts.reconcilable,
-                        "Applies: a sum or count that groups rows or uses a join, or a term, is recounted "
-                        "independently.",
-                        "Not applicable: no sum or count with groups or a join, and no term, to recount."),
+                        "Applies: a sum or count that groups rows or uses a join, or an ungrouped, unfiltered "
+                        "term, is recounted independently.",
+                        "Not applicable: no sum or count with groups or a join, and no ungrouped, unfiltered "
+                        "term, to recount."),
                   implemented=True),
     # Added in TMP-23b (#33, owner decision 3): the High trigger "the question needed clarification".
     RegistryEntry("chosen_meaning", HIGH_ONLY,
