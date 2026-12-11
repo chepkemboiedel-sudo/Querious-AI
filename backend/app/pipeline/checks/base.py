@@ -204,7 +204,7 @@ def empty_result(validated: ValidatedPlan, compiled: CompiledQuery, result: Quer
 
 # --- impossible_percentage ------------------------------------------------------------------
 
-def _is_percentage(column: str, config: BaseChecksConfig) -> bool:
+def is_percentage_column(column: str, config: BaseChecksConfig) -> bool:
     rule = config.checks.impossible_percentage
     if any(symbol in column for symbol in rule.name_symbols):
         return True
@@ -218,10 +218,10 @@ def impossible_percentage(validated: ValidatedPlan, compiled: CompiledQuery, res
     rule = config.checks.impossible_percentage
     checked: list[tuple[int, str]] = []  # (result column index, source column name)
     for index, (kind, item) in enumerate(_layout(compiled)):
-        if kind == "column" and isinstance(item, ColumnRef) and _is_percentage(item.column, config):
+        if kind == "column" and isinstance(item, ColumnRef) and is_percentage_column(item.column, config):
             checked.append((index, item.column))
         elif (kind == "measure" and isinstance(item, AggregateMeasure) and item.function in _PERCENT_CHECKED
-              and item.column is not None and _is_percentage(item.column.column, config)):
+              and item.column is not None and is_percentage_column(item.column.column, config)):
             checked.append((index, item.column.column))
     if not checked:
         return CheckOutcome(name, "passed", "Not applicable: no percentage column is checked.", version)

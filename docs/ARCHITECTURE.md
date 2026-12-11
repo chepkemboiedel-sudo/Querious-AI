@@ -22,7 +22,7 @@
 | Plan validator | Pydantic schema, schema/term/join checks, capability gate, risk classifier. | `backend/app/pipeline/validator.py`, `risk.py` | No |
 | SQL compiler | IR → one `SELECT` with SQLGlot. Same plan always gives the same SQL. | `backend/app/pipeline/compiler.py` | No |
 | Safe executor | The only code that runs SQL. Read-only DuckDB, 15 s timeout, 5,000 rows. | `backend/app/pipeline/executor.py` | No |
-| Result checks | Sanity checks plus the risk-specific check registry. | `backend/app/pipeline/checks/` | No |
+| Result checks | Sanity checks; the risk-specific check registry is versioned in `risk.py`. | `backend/app/pipeline/checks/` | No |
 | Trust, provenance, explanation | RC-17 verification support, RC-19 provenance, templated summary, follow-up templates. | `backend/app/pipeline/trust.py`, `provenance.py`, `explain.py`, `followups.py` | No |
 | Audit logger | Append-only events in SQLite. History and replay read from here. | `backend/app/audit/` | No |
 | LLM provider interface | The **only** module that imports a model SDK. Ships with a mock provider for tests. | `backend/app/llm/` | Calls the API |
@@ -67,7 +67,7 @@ These shapes are shared by many Issues. Change their shape only through an ADR, 
 |---|---|---|
 | Query plan (IR): filters, aggregations, grouping, sorting, top-N, time bucketing, declared joins (OQ-02) | `pipeline/ir.py` | planner, validator, compiler, risk, trust, provenance, follow-ups |
 | `semantic_layer.yaml` format: one section per dataset (terms, metrics, joins); a dataset with no section has no terms | `semantic/schema.py` | planner, validator, checks, Data overview |
-| Audit event model (RC-09 fields, append-only, versioned; v2 per [ADR 0001](adr/0001-audit-events-v2.md), v3 per [ADR 0002](adr/0002-audit-events-v3-clarification.md), v4 per [ADR 0003](adr/0003-audit-events-v4-check-outcomes.md)) | `audit/events.py` | every pipeline step, history, replay, evaluation |
+| Audit event model (RC-09 fields, append-only, versioned; v2 per [ADR 0001](adr/0001-audit-events-v2.md), v3 per [ADR 0002](adr/0002-audit-events-v3-clarification.md), v4 per [ADR 0003](adr/0003-audit-events-v4-check-outcomes.md), v5 per [ADR 0004](adr/0004-audit-events-v5-risk-classification.md)) | `audit/events.py` | every pipeline step, history, replay, evaluation |
 | LLM provider interface: `complete_json(prompt, schema) → dict` | `llm/provider.py` | ambiguity, planner, eval |
 | Policy versions: risk policy, trust policy, check registry (shape only; adding or changing a check within scope bumps the registry version, CLAUDE.md §8) | `pipeline/risk.py`, `trust.py` | verification support, audit record |
 
