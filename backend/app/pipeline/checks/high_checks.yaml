@@ -1,0 +1,42 @@
+# High-risk result checks and their starting thresholds (TMP-23b, Issue #33; RC-18, RC-23, US-11).
+#
+# Approved by the owner on Issue #33 (OD-5, 2026-12-11: "all recommendations": 1A, 2 as proposed,
+# 3 with chosen_meaning, 4 as proposed, 5A). Changing any value here bumps `version`, which is
+# recorded with every check outcome in the audit log. The format is checked by
+# backend/app/pipeline/checks/high.py (HighChecksConfig). It is checked when the backend starts:
+# if this file is missing or malformed, the backend does not start (owner decision C on #28).
+#
+# These checks run only when the risk classifier (#31) makes them mandatory: a High plan to
+# which the check applies.
+
+version: high-checks-v1
+
+checks:
+  # For each declared join the plan uses (a term's join included), over each whole table:
+  # `unique_side: any` fails only when both sides repeat key values (many-to-many);
+  # `unique_side: right` would require the declared join's right side to be unique.
+  # Rows of the "many" side with no match on the other side, and rows with a blank join key,
+  # give a warning when their share of the table's rows is above the limit (0 = any).
+  join_cardinality:
+    enabled: true
+    unique_side: any
+    max_unmatched_share: 0.0
+    max_blank_key_share: 0.0
+
+  # Independent aggregate reconciliation, each part on or off:
+  # - group_totals: the groups of a sum or count add up to the ungrouped total;
+  # - join_totals: a sum or count over one table is the same with and without the join
+  #   (larger with the join = failed; smaller = warning);
+  # - term_definition: an ungrouped term recounted independently from its definition.
+  # Counts must match exactly; sums may differ by `sum_relative_tolerance` (rounding only).
+  reconciliation:
+    enabled: true
+    group_totals: true
+    join_totals: true
+    term_definition: true
+    sum_relative_tolerance: 1.0e-9
+
+  # When the user chose a meaning on the Clarify screen, the executed plan must use that
+  # meaning's measure, grouping and time period.
+  chosen_meaning:
+    enabled: true

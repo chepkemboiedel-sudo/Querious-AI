@@ -66,6 +66,9 @@ PLAN_BY_CITY = {
     "aggregations": [TOTAL_AMOUNT], "filters": [YEAR_2025],
     "group_by": [{"table": "customers", "column": "city"}],
 }
+# The plan for "by segment" (alternative 2): the High check chosen_meaning (#33) refuses a plan
+# that drifts from the chosen meaning.
+PLAN_BY_SEGMENT = {**PLAN_BY_CITY, "group_by": [{"table": "customers", "column": "segment"}]}
 
 
 @pytest.fixture
@@ -271,7 +274,7 @@ def test_selection_is_recorded_revalidated_and_planned_with(sample, execution_sp
     outcome = continue_question("q-pick", QUESTION, first.clarification, 1, mock, today=TODAY)
     assert outcome.answer is not None and outcome.answer.status == "answered"
     assert event_types("q-pick") == ["question", "clarification", "clarification_choice", "plan_attempt",
-                                     "risk_classification", "compiled_query", "execution"] + ["check_result"] * 7  # 3 base + 4 Medium
+                                     "risk_classification", "compiled_query", "execution"] + ["check_result"] * 10  # 3 base + 4 Medium + 3 High
     choice = AuditStore().read("q-pick")[2].event
     assert choice.choice == 1 and choice.valid is True and choice.issues == []
     assert choice.interpretation == Interpretation.model_validate(BY_CITY).model_dump(mode="json")
@@ -279,7 +282,8 @@ def test_selection_is_recorded_revalidated_and_planned_with(sample, execution_sp
     context = json.loads(mock.calls[1].prompt[mock.calls[1].prompt.index("\n\n{") + 2:])
     assert context["interpretation"] == choice.interpretation
     purposes = [purpose for purpose, _ in execution_spy.statements]
-    # One answer SELECT; the rest are the checks' helper SELECTs (row_multiplication, and the Medium checks, #32).
+    # One answer SELECT; the rest are the checks' helper SELECTs (row_multiplication, the Medium
+    # checks, #32, and the High checks, #33).
     assert purposes[0] == "answer" and purposes.count("answer") == 1 and set(purposes) == {"answer", "helper"}
 
 
@@ -369,7 +373,7 @@ def settle(client, question_id: str, timeout: float = 20.0) -> dict:
 
 def test_api_returns_alternatives_then_accepts_the_selection(client, sample, api_mock, execution_spy) -> None:
     api_mock.add_response(AMBIGUOUS)
-    api_mock.add_response(PLAN_BY_CITY)
+    api_mock.add_response(PLAN_BY_SEGMENT)
     question_id = ask(client)
     body = settle(client, question_id)
     assert body["state"] == "clarify" and body["stage"] == "understanding"

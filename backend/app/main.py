@@ -9,7 +9,7 @@ from app.api.datasets import router as datasets_router
 from app.api.health import router as health_router
 from app.api.questions import router as questions_router
 from app.api.semantic import router as semantic_router
-from app.pipeline.checks import load_config, load_medium_config
+from app.pipeline.checks import load_config, load_high_config, load_medium_config
 
 
 @asynccontextmanager
@@ -17,9 +17,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # The result check configuration must be valid before anything is served (owner decision on
     # #28, option C): a missing or malformed base_checks.yaml raises ChecksConfigError, naming
     # the file and the problem, and the backend does not start. The same holds for
-    # medium_checks.yaml (owner decision 6A on #32).
+    # medium_checks.yaml (owner decision 6A on #32) and high_checks.yaml (owner decision 5A on #33).
     load_config()
     load_medium_config()
+    load_high_config()
     yield
 
 

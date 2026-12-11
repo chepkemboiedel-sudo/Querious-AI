@@ -99,7 +99,7 @@ def test_no_step_waits_for_confirmation_between_validation_and_execution(sample)
     outcome = run_question("q-no-pause", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.answer is not None
     assert event_types("q-no-pause") == ["question", "clarification", "plan_attempt", "risk_classification", "compiled_query",
-                                        "execution"] + ["check_result"] * 6  # 3 base + 3 mandatory Medium (#32)
+                                        "execution"] + ["check_result"] * 8  # 3 base + 3 mandatory Medium (#32) + 2 High (#33)
 
 
 def test_stage_endpoint_reports_the_current_stage(client, sample, use_mock, monkeypatch) -> None:
@@ -283,7 +283,7 @@ def test_events_endpoint_returns_the_audit_trail_after_the_run(client, sample, u
     wait(client, question_id)
     body = client.get(f"/questions/{question_id}/events").json()
     assert [e["event_type"] for e in body["events"]] == ["question", "clarification", "plan_attempt",
-                                                         "risk_classification", "compiled_query", "execution"] + ["check_result"] * 6
+                                                         "risk_classification", "compiled_query", "execution"] + ["check_result"] * 8
     assert [e["sequence"] for e in body["events"]] == sorted(e["sequence"] for e in body["events"])
 
 
