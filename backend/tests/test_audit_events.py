@@ -64,7 +64,7 @@ def test_store_is_a_local_sqlite_file_in_the_data_folder(data_dir: Path) -> None
 def test_events_carry_a_schema_version_and_utc_timestamp(store: AuditStore) -> None:
     stored = store.append(QuestionEvent(question_id="q", question="hi"))
     event = store.read("q")[0].event
-    assert event.schema_version == EVENT_SCHEMA_VERSION == 3
+    assert event.schema_version == EVENT_SCHEMA_VERSION == 4
     assert event.timestamp.utcoffset() == dt.timedelta(0)
     assert event == stored.event
 
@@ -295,7 +295,7 @@ def test_v3_clarification_events_round_trip(store: AuditStore) -> None:
     for event in written:
         store.append(event)
     assert [s.event for s in store.read("q")] + [s.event for s in store.read("r")] == written
-    assert all(s.event.schema_version == 3 for s in store.read_all())
+    assert all(s.event.schema_version == EVENT_SCHEMA_VERSION for s in store.read_all())
 
 
 def test_v2_rows_read_back_with_v3_unchanged(store: AuditStore) -> None:
@@ -322,3 +322,33 @@ def test_clarification_events_have_no_field_for_row_values() -> None:
         "choice", "interpretation", "valid", "issues"}
     with pytest.raises(ValidationError):
         ClarificationEvent(question_id="q", ambiguous=False, model_flagged=False, rows=[[1]])
+
+
+# --- version 4 (ADR 0003, Issue #28) -----------------------------------------------------
+
+def test_v4_check_result_records_one_outcome_and_the_config_version(store: AuditStore) -> None:
+    written = [
+        CheckResultEvent(question_id="q", attempt=1, check=check, passed=outcome in ("passed", "warning"),
+                         detail=None, outcome=outcome, config_version="base-checks-v1")
+        for check, outcome in (("empty_result", "warning"), ("impossible_percentage", "passed"),
+                               ("row_multiplication", "failed"), ("row_multiplication", "unavailable"))
+    ]
+    for event in written:
+        store.append(event)
+    assert [s.event for s in store.read("q")] == written
+    with pytest.raises(ValidationError):
+        CheckResultEvent(question_id="q", check="x", passed=True, outcome="maybe")
+
+
+def test_v3_check_rows_read_back_with_v4_defaults(store: AuditStore) -> None:
+    store.append(QuestionEvent(question_id="q", question="hi"))
+    with sqlite3.connect(store.path) as connection:
+        connection.execute(
+            "INSERT INTO audit_events (question_id, attempt, event_type, schema_version, timestamp, data)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            ("q", 1, "check_result", 3, "2026-12-05T10:00:00+00:00",
+             json.dumps({"check": "old", "passed": True, "detail": None})),
+        )
+    old = store.read("q")[1].event
+    assert isinstance(old, CheckResultEvent) and old.schema_version == 3
+    assert (old.outcome, old.config_version) == (None, None)
