@@ -87,7 +87,8 @@ from app.audit.events import (
 )
 from app.pipeline import loader
 from app.pipeline.ambiguity import Alternative, AmbiguityOutputError, check_ambiguity, revalidate
-from app.pipeline.checks import MEDIUM_CHECKS, CheckOutcome, run_base_checks, run_medium_checks
+from app.pipeline.checks import MEDIUM_CHECKS, CheckOutcome, load_config, load_medium_config, run_base_checks, run_medium_checks
+from app.pipeline.checks.base import BASE_CHECKS
 from app.pipeline.compiler import CompileError, CompiledQuery, compile_plan
 from app.pipeline.executor import NoActiveDatasetError, QueryError, QueryResult, run_select
 from app.pipeline.explain import explain_plan, summarize
@@ -188,7 +189,8 @@ def _service_reason(exc: ProviderError) -> str:
 
 
 #: The result checks, run under the running stage: the base checks (TMP-18, Issue #28). Each
-#: returns one outcome; only ``failed`` blocks the answer, and nothing here retries (TMP-19).
+#: returns one outcome. ``failed`` is a correction signal (TMP-19); a mandatory check that is
+#: ``unavailable``, or gives no outcome at all, stops the run without a retry (#32, 5A).
 ResultChecks = Callable[[ValidatedPlan, CompiledQuery, QueryResult], list[CheckOutcome]]
 RESULT_CHECKS: ResultChecks = run_base_checks
 
@@ -415,6 +417,14 @@ class _Run:
         medium = [name for name in MEDIUM_CHECKS if name in required]
         if medium:
             outcomes += MEDIUM_RESULT_CHECKS(validated, compiled, result, summary.tables, medium)
+        # A mandatory result check that gave no outcome (it is turned off in its configuration)
+        # is recorded as unavailable, so it cannot be skipped silently (#32 review, 5A).
+        produced = {c.check for c in outcomes}
+        for name in [*BASE_CHECKS, *MEDIUM_CHECKS]:
+            if name in required and name not in produced:
+                version = (load_medium_config() if name in MEDIUM_CHECKS else load_config()).version
+                outcomes.append(CheckOutcome(name, "unavailable",
+                                             "The check is turned off in the configuration.", version))
         failed = []
         for checked in outcomes:
             audit.append(CheckResultEvent(

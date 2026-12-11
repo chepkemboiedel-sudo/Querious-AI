@@ -207,7 +207,8 @@ def test_result_checks_run_and_report_under_the_running_stage(sample, monkeypatc
     monkeypatch.setattr(question, "RESULT_CHECKS", checks)
     monkeypatch.setattr(question, "MEDIUM_RESULT_CHECKS", lambda *args: [])
     run_question("q-check", "Which cities?", MockProvider([CLEAR, PLAN]), on_stage=stages.append)
-    recorded = [s.event for s in AuditStore().read("q-check") if s.event.event_type == "check_result"]
+    recorded = [s.event for s in AuditStore().read("q-check")
+                if s.event.event_type == "check_result" and s.event.check == "row_count_seen"]
     assert [(c.check, c.passed, c.outcome, c.detail, c.config_version) for c in recorded] == [
         ("row_count_seen", True, "passed", "stage=running", "test-v1")]
 

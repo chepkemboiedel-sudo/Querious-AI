@@ -362,7 +362,7 @@ def test_a_medium_plan_runs_its_mandatory_checks_before_release(sales, execution
     assert medium_events["null_handling"].outcome == "warning"
     [risk] = [s.event for s in AuditStore().read("q-medium") if s.event.event_type == "risk_classification"]
     mandatory = {c["check"] for c in risk.checks if c["mandatory"] and c["implemented"]}
-    assert set(medium_events) <= mandatory and risk.registry_version == "check-registry-v2"
+    assert set(medium_events) == mandatory & set(MEDIUM_CHECKS) and risk.registry_version == "check-registry-v2"
     # Helper SELECTs went through the executor's gate; one answer SELECT; no extra attempt (RC-23).
     purposes = [p for p, _ in execution_spy.statements]
     assert purposes.count("answer") == 1 and "helper" in purposes
@@ -407,6 +407,39 @@ def test_an_unavailable_check_that_is_not_mandatory_does_not_block(sales, monkey
     monkeypatch.setitem(base.BASE_CHECKS, "impossible_percentage", broken)
     outcome = run_question("q-low-u", "How many sales?", MockProvider([CLEAR, plan(aggregations=COUNT)]), today=TODAY)
     assert outcome.answer is not None
+
+
+def test_an_error_inside_a_medium_check_is_its_unavailable_outcome(sales, monkeypatch) -> None:
+    def broken(ctx):
+        raise ValueError("unexpected")
+
+    monkeypatch.setitem(medium.MEDIUM_CHECKS, "aggregate_type", broken)
+    outcome = run(plan(aggregations=[agg("sum", "amount")]), "aggregate_type")
+    assert (outcome.outcome, outcome.detail) == ("unavailable", "The check could not run (ValueError).")
+
+
+@pytest.mark.parametrize(("module", "check", "raw"), [
+    ("medium", "null_handling", plan(aggregations=[agg("sum", "amount", "total")])),
+    ("base", "empty_result", plan(aggregations=[agg("count")])),
+])
+def test_a_mandatory_check_turned_off_in_its_configuration_is_honest_failure(sales, monkeypatch, module, check,
+                                                                           raw) -> None:
+    from app.pipeline.checks import base
+
+    if module == "medium":
+        off = config(null_handling__enabled=False)
+        monkeypatch.setattr(medium, "load_config", lambda path=None: off)
+    else:
+        data = base.load_config().model_dump()
+        data["checks"]["empty_result"]["enabled"] = False
+        off = base.BaseChecksConfig.model_validate(data)
+        monkeypatch.setattr(base, "load_config", lambda path=None: off)
+    mock = MockProvider([CLEAR, raw])
+    outcome = run_question("q-off", "Total?", mock, today=TODAY)
+    assert outcome.answer is None and outcome.failure.reason == "checks_unavailable"
+    assert outcome.attempts == 1 and len(mock.calls) == 2
+    [event] = [e for e in check_events("q-off") if e.check == check]
+    assert (event.outcome, event.detail) == ("unavailable", "The check is turned off in the configuration.")
 
 
 def test_medium_checks_call_no_model() -> None:
