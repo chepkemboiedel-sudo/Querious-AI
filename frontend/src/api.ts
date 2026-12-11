@@ -138,6 +138,14 @@ export interface Failure {
   rephrasing?: string | null;
 }
 
+/** One planning attempt of a failed run: where it stopped and whether it ran a query. */
+export interface AttemptRecord {
+  attempt: number;
+  stage: Stage;
+  reason: string;
+  ran_query: boolean;
+}
+
 export type QuestionStatus =
   // attempt / max_attempts: the planning attempt, for "Attempt n of 3" (TMP-19); null before planning.
   | { question_id: string; state: "working"; stage: Stage; attempt?: number | null; max_attempts?: number }
@@ -148,6 +156,9 @@ export type QuestionStatus =
       stage: Stage | null;
       attempt?: number | null;
       max_attempts?: number;
+      /** How each attempt ended, and how many ran a query (screen 8, Issue #30). */
+      attempts?: AttemptRecord[];
+      queries_run?: number;
       failure: Failure;
     }
   // The question has more than one meaning; nothing has run yet (H7, P-2).

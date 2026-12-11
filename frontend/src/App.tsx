@@ -14,11 +14,12 @@ import AnswerScreen from "./components/AnswerScreen";
 import AskScreen from "./components/AskScreen";
 import ClarifyScreen from "./components/ClarifyScreen";
 import DataOverview, { type TermsState } from "./components/DataOverview";
+import FailureScreen from "./components/FailureScreen";
 import Sidebar, { type NavTarget } from "./components/Sidebar";
 import StartScreen from "./components/StartScreen";
 import WorkingScreen from "./components/WorkingScreen";
 
-type Screen = "checking" | "start" | NavTarget | "working" | "clarify" | "answer";
+type Screen = "checking" | "start" | NavTarget | "working" | "clarify" | "answer" | "failure";
 
 const errorText = (error: unknown) => (error instanceof ApiError ? error.message : UNREACHABLE_MESSAGE);
 
@@ -69,8 +70,9 @@ export default function App() {
       });
       if (controller.signal.aborted) return;
       // A finished answer moves to screen 6; more than one meaning moves to screen 4 (nothing
-      // has run); a failure stays on Working with its reason.
+      // has run); no answer moves to screen 8 (Honest failure or the service-unavailable state).
       if (final.state === "done") setScreen("answer");
+      if (final.state === "failed") setScreen("failure");
       if (final.state === "clarify") {
         setChoiceError(undefined);
         setScreen("clarify");
@@ -154,7 +156,8 @@ export default function App() {
   }
 
   const current: NavTarget = screen === "overview" ? "overview" : "ask";
-  const title = screen === "overview" ? "Data overview" : screen === "answer" ? "Answer" : "Ask a question";
+  const title =
+    screen === "overview" ? "Data overview" : screen === "answer" ? "Answer" : screen === "failure" ? "No answer" : "Ask a question";
 
   return (
     <div className="workspace">
@@ -209,6 +212,19 @@ export default function App() {
             onRephrase={rephraseFromClarify}
             busy={choosing}
             error={choiceError}
+          />
+        )}
+        {screen === "failure" && status?.state === "failed" && (
+          <FailureScreen
+            question={question}
+            status={status}
+            onRephrase={() => {
+              setDraft(question);
+              setScreen("ask");
+            }}
+            onTryAgain={() => ask(question)}
+            onAsk={(suggested) => ask(suggested)}
+            onSeeData={() => setScreen("overview")}
           />
         )}
         {screen === "answer" && status?.state === "done" && (
