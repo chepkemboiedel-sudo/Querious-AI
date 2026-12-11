@@ -39,6 +39,7 @@ const CAPABILITY: Record<string, string> = {
   compile: "Supported operation, but the plan could not be turned into a safe query.",
   query: "Supported operation, but the query did not finish on your data.",
   checks: "Supported operation, but the result did not pass its checks.",
+  checks_unavailable: "Supported operation, but a required check of the result could not run.",
 };
 const SERVICE_CAPABILITY = "Not reached: the AI service did not answer.";
 const DEFAULT_CAPABILITY = "Not reached.";
@@ -71,6 +72,7 @@ const ATTEMPT_REASON: Record<string, string> = {
   compile: "The checked plan could not be turned into a safe query.",
   query: "The query did not finish on your data.",
   checks: "The query ran, but its result did not pass the checks.",
+  checks_unavailable: "The query ran, but a required check of its result could not run.",
   provider: "The AI service did not answer.",
   service_unavailable: "The AI service did not answer.",
   service_rate_limited: "The AI service refused more requests for now.",
@@ -80,7 +82,9 @@ const ATTEMPT_REASON: Record<string, string> = {
 /** The attempt's outcome label: status in words, never by colour alone (E-2). */
 export function attemptOutcome(record: AttemptRecord): string {
   if (!record.ran_query) return "Not executed";
-  return record.reason === "checks" ? "Ran a query, failed its checks" : "Ran a query, did not finish";
+  if (record.reason === "checks") return "Ran a query, failed its checks";
+  if (record.reason === "checks_unavailable") return "Ran a query, a required check could not run";
+  return "Ran a query, did not finish";
 }
 
 /** "What I tried", from the attempts the run made and how many ran a query. */

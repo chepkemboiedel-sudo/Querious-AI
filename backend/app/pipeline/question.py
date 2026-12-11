@@ -46,11 +46,17 @@ and the next prompt carries that specific error (``previous_error``):
 - the database refuses or stops the query (a :class:`QueryError`, timeouts included); the
   error goes to the model with its literal values removed (H4, POLICY D-1), and the full error
   stays in the local audit log;
-- a result check ``failed`` (TMP-18).
+- a result check ``failed`` (TMP-18, TMP-23a).
 
 Nothing else retries: not an empty result (a warning, POLICY P-8), not an ``unavailable``
 check, not a provider failure, and not a compile error (deterministic code refusing a checked
-plan). The model is never asked to judge its own answer. Every attempt writes its own
+plan).
+
+**Mandatory checks (RC-18, US-11; TMP-22, TMP-23a).** The base checks run for every plan; the
+Medium-risk checks run when the risk classifier makes them mandatory. A mandatory, built check
+that comes back ``unavailable`` stops the run with honest failure (``checks_unavailable``), no
+retry and no number (owner decision 5A on #32). Checks listed for #33 but not built yet do not
+block. The model is never asked to judge its own answer. Every attempt writes its own
 ``plan_attempt``, ``compiled_query``, ``execution``, ``check_result`` and ``error`` events under
 its attempt number, and every corrected plan goes through the validator again. A failed
 attempt's result is never shown: an answer is built only from the attempt that passed. After
@@ -81,7 +87,8 @@ from app.audit.events import (
 )
 from app.pipeline import loader
 from app.pipeline.ambiguity import Alternative, AmbiguityOutputError, check_ambiguity, revalidate
-from app.pipeline.checks import CheckOutcome, run_base_checks
+from app.pipeline.checks import MEDIUM_CHECKS, CheckOutcome, load_config, load_medium_config, run_base_checks, run_medium_checks
+from app.pipeline.checks.base import BASE_CHECKS
 from app.pipeline.compiler import CompileError, CompiledQuery, compile_plan
 from app.pipeline.executor import NoActiveDatasetError, QueryError, QueryResult, run_select
 from app.pipeline.explain import explain_plan, summarize
@@ -133,6 +140,7 @@ REASONS = {
     "compile": "The checked plan could not be turned into a safe query, so nothing was run on your data.",
     "query": "The query did not finish on your data, so there is no answer to show.",
     "checks": "The result did not pass its checks, so there is no answer to show.",
+    "checks_unavailable": "A required check could not run, so there is no answer to show.",
 }
 
 #: The same reasons, worded for a run in which at least one attempt ran a query, so they never
@@ -181,9 +189,14 @@ def _service_reason(exc: ProviderError) -> str:
 
 
 #: The result checks, run under the running stage: the base checks (TMP-18, Issue #28). Each
-#: returns one outcome; only ``failed`` blocks the answer, and nothing here retries (TMP-19).
+#: returns one outcome. ``failed`` is a correction signal (TMP-19); a mandatory check that is
+#: ``unavailable``, or gives no outcome at all, stops the run without a retry (#32, 5A).
 ResultChecks = Callable[[ValidatedPlan, CompiledQuery, QueryResult], list[CheckOutcome]]
 RESULT_CHECKS: ResultChecks = run_base_checks
+
+#: The Medium-risk checks (TMP-23a, Issue #32), run only when mandatory for the plan.
+MediumChecks = Callable[[ValidatedPlan, CompiledQuery, QueryResult, Any, list[str]], list[CheckOutcome]]
+MEDIUM_RESULT_CHECKS: MediumChecks = run_medium_checks
 
 
 @dataclass(frozen=True)
@@ -397,9 +410,21 @@ class _Run:
         audit.append(ExecutionEvent(question_id=question_id, attempt=attempt,
                                     columns=list(result.columns), row_count=result.row_count,
                                     truncated=result.truncated, elapsed_ms=result.elapsed_ms))
-        # The configuration was validated at startup (app.main); each check's own errors are
-        # recorded as that check's outcome inside run_base_checks.
-        outcomes = RESULT_CHECKS(validated, compiled, result)
+        # The configurations were validated at startup (app.main); each check's own errors are
+        # recorded as that check's outcome. The Medium-risk checks run only when mandatory.
+        required = {c.check for c in risk.checks if c.mandatory and c.implemented}
+        outcomes = list(RESULT_CHECKS(validated, compiled, result))
+        medium = [name for name in MEDIUM_CHECKS if name in required]
+        if medium:
+            outcomes += MEDIUM_RESULT_CHECKS(validated, compiled, result, summary.tables, medium)
+        # A mandatory result check that gave no outcome (it is turned off in its configuration)
+        # is recorded as unavailable, so it cannot be skipped silently (#32 review, 5A).
+        produced = {c.check for c in outcomes}
+        for name in [*BASE_CHECKS, *MEDIUM_CHECKS]:
+            if name in required and name not in produced:
+                version = (load_medium_config() if name in MEDIUM_CHECKS else load_config()).version
+                outcomes.append(CheckOutcome(name, "unavailable",
+                                             "The check is turned off in the configuration.", version))
         failed = []
         for checked in outcomes:
             audit.append(CheckResultEvent(
@@ -414,6 +439,11 @@ class _Run:
             message = "Failed result checks: " + "; ".join(
                 f"{c.check}: {c.detail}" if c.detail else c.check for c in failed)
             return self._signal("running", "checks", message, message)
+        missing = [c for c in outcomes if c.outcome == "unavailable" and c.check in required]
+        if missing:
+            # A mandatory check could not run: honest failure, no retry, no number (#32, 5A).
+            return fail("running", "checks_unavailable", "Mandatory checks could not run: " + "; ".join(
+                f"{c.check}: {c.detail}" if c.detail else c.check for c in missing))
 
         explanation = explain_plan(validated, compiled)
         text = summarize(validated, compiled, result)

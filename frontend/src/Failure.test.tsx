@@ -243,3 +243,20 @@ describe("Screen 8 in the app", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });
+
+describe("A required check that could not run (Issue #32)", () => {
+  it("says so in words: title, capability line and the attempt", () => {
+    const status = failed("checks_unavailable", "A required check could not run, so there is no answer to show.", {
+      stage: "running",
+      attempt: 1,
+      queries_run: 1,
+      attempts: [{ attempt: 1, stage: "running", reason: "checks_unavailable", ran_query: true }],
+    });
+    expect(capabilityLine(status)).toBe("Supported operation, but a required check of the result could not run.");
+    const { view } = renderFailure(status);
+    expect(screen.getByText("Attempt 1 · Ran a query, a required check could not run")).toBeInTheDocument();
+    expect(screen.getByText("The query ran, but a required check of its result could not run.")).toBeInTheDocument();
+    expect(view.container.querySelector("table")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+});

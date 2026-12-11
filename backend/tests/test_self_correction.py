@@ -113,7 +113,8 @@ def test_three_failed_checks_log_each_attempts_checks_and_release_nothing(sample
     assert outcome.answer is None and outcome.failure.reason == "checks" and outcome.failure.attempts == 3
     checks = [e for e in events("q-checks") if e.event_type == "check_result"]
     assert sorted({e.attempt for e in checks}) == [1, 2, 3]
-    assert all(len([e for e in checks if e.attempt == n]) == 3 for n in (1, 2, 3))
+    base = {"empty_result", "impossible_percentage", "row_multiplication"}
+    assert all(len([e for e in checks if e.attempt == n and e.check in base]) == 3 for n in (1, 2, 3))
     assert [e.attempt for e in events("q-checks") if e.event_type == "execution"] == [1, 2, 3]
 
 
@@ -148,7 +149,9 @@ def test_a_validator_rejection_is_sent_back_as_its_issues_and_the_correction_is_
     assert previous_error(prompts[1]) == rejected.value.for_planner()
     assert previous_error(prompts[2]) == rejected.value.for_planner()  # the corrected plan was rejected again
     # Rejected plans never ran: only the third, valid plan reached the database.
-    assert [purpose for purpose, _ in execution_spy.statements] == ["answer"]
+    purposes = [purpose for purpose, _ in execution_spy.statements]
+    # One executed answer SELECT; the rest are the checks' own helper SELECTs (RC-23, #32).
+    assert purposes.count("answer") == 1 and set(purposes) <= {"answer", "helper"}
     errors = [e for e in events("q-val") if e.event_type == "error"]
     assert [(e.attempt, e.stage) for e in errors] == [(1, "checking"), (2, "checking")]
 
@@ -225,7 +228,10 @@ def test_an_unavailable_check_does_not_trigger_a_retry(sample, monkeypatch) -> N
     monkeypatch.setattr(base, "run_helper_select", broken)
     mock = MockProvider([CLEAR, SUM_BY_CITY, PLAN])
     outcome = run_question("q-unavail", "Total by city?", mock, today=TODAY)
-    assert outcome.answer is not None and outcome.attempts == 1
+    # row_multiplication is mandatory for a join: unavailable means honest failure, not a retry
+    # (owner decision 5A on #32).
+    assert outcome.answer is None and outcome.failure.reason == "checks_unavailable"
+    assert outcome.attempts == 1 and len(mock.calls) == 2
 
 
 def test_a_provider_failure_does_not_trigger_a_retry(sample) -> None:

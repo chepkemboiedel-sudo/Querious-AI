@@ -171,6 +171,10 @@ def _layout(compiled: CompiledQuery) -> list[tuple[str, Any]]:
     return layout
 
 
+#: The result's columns, in the compiler's output order (used by the Medium-risk checks too).
+result_layout = _layout
+
+
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
 

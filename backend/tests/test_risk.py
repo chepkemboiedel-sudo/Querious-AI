@@ -201,7 +201,7 @@ def test_only_a_validated_plan_is_classified(layer) -> None:
 # --- the versioned registry -----------------------------------------------------------------
 
 def test_the_registry_is_versioned_and_lists_every_rc18_check() -> None:
-    assert RISK_POLICY_VERSION == "risk-policy-v1" and CHECK_REGISTRY_VERSION == "check-registry-v1"
+    assert RISK_POLICY_VERSION == "risk-policy-v1" and CHECK_REGISTRY_VERSION == "check-registry-v2"
     by_name = {e.check: e for e in REGISTRY}
     assert len(by_name) == len(REGISTRY)  # one entry per check
     every = {"schema_validation", "read_only_safety", "execution_limits", "empty_result",
@@ -212,8 +212,8 @@ def test_the_registry_is_versioned_and_lists_every_rc18_check() -> None:
     assert all(by_name[c].classes == {"low", "medium", "high"} and by_name[c].implemented for c in every)
     assert all(by_name[c].classes == {"medium", "high"} for c in medium)
     assert all(by_name[c].classes == {"high"} for c in high)
-    # Not built yet (owner decision on #31): listed, marked planned, with the Issue that builds them.
-    assert all(not by_name[c].implemented and by_name[c].planned_in == "TMP-23a (#32)" for c in medium)
+    # The Medium checks are built (#32); the High ones are listed as planned (owner decision on #31).
+    assert all(by_name[c].implemented and by_name[c].planned_in is None for c in medium)
     assert all(not by_name[c].implemented and by_name[c].planned_in == "TMP-23b (#33)" for c in high)
 
 
@@ -288,8 +288,8 @@ def test_the_class_policy_version_and_checks_are_logged(sample) -> None:
     logged = {c["check"]: c for c in event.checks}
     assert set(logged) == {e.check for e in REGISTRY}
     assert logged["grouping_grain"] == {"check": "grouping_grain", "applicable": True, "mandatory": True,
-                                       "implemented": False, "detail": "Applies: the plan groups rows.",
-                                       "planned_in": "TMP-23a (#32)"}
+                                       "implemented": True, "detail": "Applies: the plan groups rows.",
+                                       "planned_in": None}
     # Logged before the query is compiled, after validation.
     types = [s.event.event_type for s in AuditStore().read("q-risk")]
     assert types.index("plan_attempt") < types.index("risk_classification") < types.index("compiled_query")
