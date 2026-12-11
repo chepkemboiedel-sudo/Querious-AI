@@ -82,7 +82,9 @@ def test_clear_question_returns_table_and_summary_from_an_executed_query(client,
     assert answer["status"] == "answered"
     assert answer["rows"] and answer["columns"] == ["city", "active customers"]
     assert answer["headline"] and answer["summary"] and answer["how_i_read"] and answer["plan_steps"]
-    assert [purpose for purpose, _ in execution_spy.statements] == ["answer"]  # one executed SELECT
+    purposes = [purpose for purpose, _ in execution_spy.statements]
+    # One executed answer SELECT; the rest are the checks' own helper SELECTs (RC-23, #32).
+    assert purposes.count("answer") == 1 and set(purposes) <= {"answer", "helper"}
 
 
 def test_stage_sequence_is_understanding_planning_checking_running(sample) -> None:
@@ -97,7 +99,7 @@ def test_no_step_waits_for_confirmation_between_validation_and_execution(sample)
     outcome = run_question("q-no-pause", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.answer is not None
     assert event_types("q-no-pause") == ["question", "clarification", "plan_attempt", "risk_classification", "compiled_query",
-                                        "execution", "check_result", "check_result", "check_result"]
+                                        "execution"] + ["check_result"] * 6  # 3 base + 3 mandatory Medium (#32)
 
 
 def test_stage_endpoint_reports_the_current_stage(client, sample, use_mock, monkeypatch) -> None:
@@ -203,6 +205,7 @@ def test_result_checks_run_and_report_under_the_running_stage(sample, monkeypatc
         return [CheckOutcome("row_count_seen", "passed", f"stage={stages[-1]}", "test-v1")]
 
     monkeypatch.setattr(question, "RESULT_CHECKS", checks)
+    monkeypatch.setattr(question, "MEDIUM_RESULT_CHECKS", lambda *args: [])
     run_question("q-check", "Which cities?", MockProvider([CLEAR, PLAN]), on_stage=stages.append)
     recorded = [s.event for s in AuditStore().read("q-check") if s.event.event_type == "check_result"]
     assert [(c.check, c.passed, c.outcome, c.detail, c.config_version) for c in recorded] == [
@@ -279,7 +282,7 @@ def test_events_endpoint_returns_the_audit_trail_after_the_run(client, sample, u
     wait(client, question_id)
     body = client.get(f"/questions/{question_id}/events").json()
     assert [e["event_type"] for e in body["events"]] == ["question", "clarification", "plan_attempt",
-                                                         "risk_classification", "compiled_query", "execution", "check_result", "check_result", "check_result"]
+                                                         "risk_classification", "compiled_query", "execution"] + ["check_result"] * 6
     assert [e["sequence"] for e in body["events"]] == sorted(e["sequence"] for e in body["events"])
 
 

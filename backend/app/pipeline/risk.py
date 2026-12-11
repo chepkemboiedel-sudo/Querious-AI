@@ -23,10 +23,11 @@ never gets here: the plan schema and the validator reject it first, whatever its
 
 **The registry (RC-18).** :data:`REGISTRY` lists each check, the classes for which it is
 mandatory, and when it applies. A check is mandatory for a plan when its class is listed and
-the check applies. Checks that later Issues build (Medium-risk checks, TMP-23a #32; High-risk
-join checks, TMP-23b #33) are listed now with ``implemented`` false (owner decision on #31), so
-the log shows which mandatory checks a plan has not run yet. Nothing here runs or enforces a
-check: that is TMP-23 and the trust policy (TMP-24).
+the check applies. The Medium-risk checks are built (TMP-23a, #32). The High-risk join checks
+(TMP-23b, #33) are listed with ``implemented`` false (owner decision on #31), so the log shows
+which mandatory checks a plan has not run yet; they do not block until #33 builds them (owner
+decision 5A on #32). Nothing here runs a check: :mod:`app.pipeline.question` runs the mandatory,
+built ones.
 
 Reasons and details hold rule names and fixed text only, never data values (H4).
 """
@@ -45,7 +46,7 @@ __all__ = ["CHECK_REGISTRY_VERSION", "CheckApplicability", "REGISTRY", "RISK_CLA
            "RegistryEntry", "RiskAssessment", "RiskClass", "RiskRule", "classify"]
 
 RISK_POLICY_VERSION = "risk-policy-v1"
-CHECK_REGISTRY_VERSION = "check-registry-v1"
+CHECK_REGISTRY_VERSION = "check-registry-v2"  # v2: Medium checks built; null_handling covers filters (#32)
 
 RiskClass = Literal["low", "medium", "high"]
 RISK_CLASSES: tuple[RiskClass, ...] = ("low", "medium", "high")
@@ -228,21 +229,22 @@ REGISTRY: tuple[RegistryEntry, ...] = (
     RegistryEntry("aggregate_type", MEDIUM_UP,
                   _when(lambda f: bool(f.plan.aggregations), "Applies: the plan aggregates.",
                         "Not applicable: the plan has no aggregation."),
-                  implemented=False, planned_in="TMP-23a (#32)"),
+                  implemented=True),
     RegistryEntry("null_handling", MEDIUM_UP,
-                  _when(lambda f: f.reads_columns() or bool(f.plan.group_by),
-                        "Applies: the plan aggregates or groups by column values.",
-                        "Not applicable: no column values are aggregated or grouped."),
-                  implemented=False, planned_in="TMP-23a (#32)"),
+                  _when(lambda f: f.reads_columns() or bool(f.plan.group_by) or f.plan.time_bucket is not None
+                        or bool(f.plan.filters),
+                        "Applies: the plan measures, groups or filters by column values.",
+                        "Not applicable: no column values are measured, grouped or filtered."),
+                  implemented=True),
     RegistryEntry("grouping_grain", MEDIUM_UP,
                   _when(lambda f: bool(f.plan.group_by) or f.plan.time_bucket is not None,
                         "Applies: the plan groups rows.", "Not applicable: the plan does not group rows."),
-                  implemented=False, planned_in="TMP-23a (#32)"),
+                  implemented=True),
     RegistryEntry("date_boundary", MEDIUM_UP,
                   _when(lambda f: f.date_filtered() or f.plan.time_bucket is not None,
                         "Applies: the plan filters or groups by dates.",
                         "Not applicable: the plan uses no date range or period."),
-                  implemented=False, planned_in="TMP-23a (#32)"),
+                  implemented=True),
     # High adds (RC-18). Built in TMP-23b (#33).
     RegistryEntry("join_cardinality", HIGH_ONLY,
                   _when(lambda f: bool(f.validated.joins), "Applies: the plan uses a declared join.",

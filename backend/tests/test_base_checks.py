@@ -343,18 +343,23 @@ def test_a_failed_check_stops_the_answer_and_is_audited(sample) -> None:
     assert outcome.answer is None and outcome.failure.reason == "checks"
     assert outcome.failure.message == REASONS["checks"] and not re.search(r"\d", outcome.failure.message)
     assert len(mock.calls) == 4  # a failed check is a correction signal: 3 attempts (TMP-19)
-    events = [s.event for s in AuditStore().read("q-fanout") if s.event.event_type == "check_result"]
+    events = [s.event for s in AuditStore().read("q-fanout") if s.event.event_type == "check_result" and s.event.check in ("empty_result", "impossible_percentage", "row_multiplication")]
     assert [(e.check, e.outcome, e.passed) for e in events if e.attempt == 1] == [
         ("empty_result", "passed", True), ("impossible_percentage", "passed", True),
         ("row_multiplication", "failed", False)]
     assert {e.config_version for e in events} == {CONFIG.version}
 
 
-def test_an_unavailable_check_does_not_block(sample, monkeypatch) -> None:
+def test_an_unavailable_mandatory_check_stops_with_honest_failure(sample, monkeypatch) -> None:
+    # Owner decision 5A on #32 (replaces #28's "unavailable does not block"): row_multiplication
+    # is mandatory for a join, so its unavailable outcome stops the run. No retry, no number.
     monkeypatch.setattr(base, "run_helper_select",
                         lambda sql, **kw: (_ for _ in ()).throw(QueryDatabaseError("IOException", "x")))
-    outcome = run_question("q-unavail", "Total by city?", MockProvider([CLEAR, SUM_BY_CITY]), today=TODAY)
-    assert outcome.answer is not None and outcome.answer.status == "answered"
+    mock = MockProvider([CLEAR, SUM_BY_CITY])
+    outcome = run_question("q-unavail", "Total by city?", mock, today=TODAY)
+    assert outcome.answer is None and outcome.failure.reason == "checks_unavailable"
+    assert outcome.failure.message == REASONS["checks_unavailable"] and not re.search(r"\d", outcome.failure.message)
+    assert outcome.attempts == 1 and len(mock.calls) == 2
     events = {s.event.check: s.event for s in AuditStore().read("q-unavail") if s.event.event_type == "check_result"}
     assert (events["row_multiplication"].outcome, events["row_multiplication"].passed) == ("unavailable", False)
 
@@ -368,7 +373,7 @@ def test_an_error_inside_one_check_is_that_checks_outcome(sample, monkeypatch) -
     monkeypatch.setitem(base.BASE_CHECKS, "impossible_percentage", broken)
     outcome = run_question("q-broken", "Total by city?", MockProvider([CLEAR, SUM_BY_CITY]), today=TODAY)
     assert outcome.answer is not None
-    events = [s.event for s in AuditStore().read("q-broken") if s.event.event_type == "check_result"]
+    events = [s.event for s in AuditStore().read("q-broken") if s.event.event_type == "check_result" and s.event.check in ("empty_result", "impossible_percentage", "row_multiplication")]
     assert [(e.check, e.outcome) for e in events] == [
         ("empty_result", "passed"), ("impossible_percentage", "unavailable"), ("row_multiplication", "passed")]
     assert events[1].detail == "The check could not run (ValueError)."
@@ -383,7 +388,7 @@ def test_a_failed_outcome_is_kept_when_another_check_raises(sample, monkeypatch)
                            MockProvider([CLEAR] + [COUNT_CUSTOMERS_VIA_ORDERS] * 3), today=TODAY)
     assert outcome.answer is None and outcome.failure.reason == "checks"
     events = [s.event for s in AuditStore().read("q-keep")
-              if s.event.event_type == "check_result" and s.event.attempt == 1]
+              if s.event.event_type == "check_result" and s.event.attempt == 1 and s.event.check in ("empty_result", "impossible_percentage", "row_multiplication")]
     assert [(e.check, e.outcome) for e in events] == [
         ("empty_result", "unavailable"), ("impossible_percentage", "passed"), ("row_multiplication", "failed")]
 

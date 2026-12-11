@@ -271,15 +271,16 @@ def test_selection_is_recorded_revalidated_and_planned_with(sample, execution_sp
     outcome = continue_question("q-pick", QUESTION, first.clarification, 1, mock, today=TODAY)
     assert outcome.answer is not None and outcome.answer.status == "answered"
     assert event_types("q-pick") == ["question", "clarification", "clarification_choice", "plan_attempt",
-                                     "risk_classification", "compiled_query", "execution", "check_result", "check_result", "check_result"]
+                                     "risk_classification", "compiled_query", "execution"] + ["check_result"] * 7  # 3 base + 4 Medium
     choice = AuditStore().read("q-pick")[2].event
     assert choice.choice == 1 and choice.valid is True and choice.issues == []
     assert choice.interpretation == Interpretation.model_validate(BY_CITY).model_dump(mode="json")
     # The planner was told which meaning the user chose.
     context = json.loads(mock.calls[1].prompt[mock.calls[1].prompt.index("\n\n{") + 2:])
     assert context["interpretation"] == choice.interpretation
-    # The answer, then the row-multiplication check's helper SELECT for the join (#28).
-    assert [purpose for purpose, _ in execution_spy.statements] == ["answer", "helper"]
+    purposes = [purpose for purpose, _ in execution_spy.statements]
+    # One answer SELECT; the rest are the checks' helper SELECTs (row_multiplication, and the Medium checks, #32).
+    assert purposes[0] == "answer" and purposes.count("answer") == 1 and set(purposes) == {"answer", "helper"}
 
 
 def test_none_of_these_runs_nothing(sample, execution_spy) -> None:
