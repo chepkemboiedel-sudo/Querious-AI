@@ -44,8 +44,14 @@ def test_50_mb_csv_is_available_within_10_seconds(client: TestClient, tmp_path: 
 
     print(f"\n50 MB load: {path.stat().st_size:,} bytes, {count:,} rows, {elapsed:.2f} s")
     assert response.status_code == 200
+    # Since #15 each column is {"name", "type"} (Issue #55).
     assert response.json()["dataset"]["tables"][0]["columns"] == [
-        "order_id", "customer_id", "order_date", "category", "status", "amount"
+        {"name": "order_id", "type": "BIGINT"},
+        {"name": "customer_id", "type": "BIGINT"},
+        {"name": "order_date", "type": "DATE"},
+        {"name": "category", "type": "VARCHAR"},
+        {"name": "status", "type": "VARCHAR"},
+        {"name": "amount", "type": "DOUBLE"},
     ]
     assert count == len(rows)
     assert elapsed < LIMIT_SECONDS
