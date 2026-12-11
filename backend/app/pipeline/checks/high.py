@@ -19,7 +19,9 @@ base and Medium-risk checks do:
 - **chosen_meaning** (plan only): when the user chose a meaning on the Clarify screen, the
   executed plan must use that meaning's measure, grouping and time period (``failed`` if not).
 
-``failed`` is a correction signal (H6). ``unavailable`` (a helper that errors) stops a run with
+``failed`` is a correction signal (H6). ``unavailable`` (a helper that errors, a plan shape with no
+independent recount, a required recount whose parts are all turned off, or an error while
+preparing the checks) stops a run with
 honest failure when the check is mandatory (owner decision 5A on #32).
 
 Helper ``SELECT``\\ s are built by code from the compiled query and the declared joins (never
@@ -279,18 +281,17 @@ class _CannotRecount(Exception):
 def reconciliation_applies(validated: ValidatedPlan) -> bool:
     """When ``reconciliation`` applies: the risk registry uses this too, so they always agree.
 
-    A ``sum`` or ``count`` that groups rows or uses a join, or a plan whose measures are all
-    terms, ungrouped and unfiltered, over one join (owner decision on #33: grouped or filtered
-    terms are not required).
+    A ``sum`` or ``count`` that groups rows or uses a join, or a term in an ungrouped, unfiltered
+    plan (owner decision (b) on #33: only grouped or filtered terms are not required). A term
+    that cannot be recounted (for example, over two joins) is then ``unavailable``.
     """
     plan = validated.plan
     additive = any(_kind(validated, m) in _ADDITIVE for m in plan.aggregations)
     grouped = bool(plan.group_by) or plan.time_bucket is not None
     if additive and (grouped or validated.joins):
         return True
-    terms = [m for m in plan.aggregations if isinstance(m, TermMeasure)]
-    return (bool(terms) and len(terms) == len(plan.aggregations) and not grouped and not plan.filters
-            and len(validated.joins) == 1)
+    terms = any(isinstance(m, TermMeasure) for m in plan.aggregations)
+    return terms and not grouped and not plan.filters
 
 
 def _kind(validated: ValidatedPlan, measure: Any) -> str | None:
@@ -432,7 +433,7 @@ def reconciliation(ctx: _Context) -> CheckOutcome:
         parts.append(("group_totals", lambda n, f: _group_totals(ctx, additive, n, f)))
     if additive and ctx.validated.joins:
         parts.append(("join_totals", lambda n, f: _join_totals(ctx, additive, n, f)))
-    if terms and not additive:
+    if terms and not grouped and not ctx.plan.filters:
         parts.append(("term_definition", lambda n, f: _term_definition(ctx, terms, f)))
     enabled = [(part, run) for part, run in parts if getattr(rule, part)]
     if not enabled:

@@ -374,6 +374,8 @@ def test_a_truncated_result_gives_a_warning_not_a_pass(dataset) -> None:
 
 
 GROUPED_TERM = {**TERM, "group_by": [CITY], "columns": [CITY]}
+# A term next to a measure that is not recounted: the term is still recounted (decision (b)).
+TERM_AND_AVERAGE = {**TERM, "joins": JOIN, "aggregations": [*TERM["aggregations"], agg("avg", alias="mean")]}
 FILTERED_TERM = {**TERM, "filters": [{"kind": "compare", "column": CITY, "op": "=", "value": "City 1"}]}
 
 
@@ -393,7 +395,7 @@ def test_where_reconciliation_does_not_apply_it_is_not_required(dataset, raw) ->
 
 
 @pytest.mark.parametrize("raw", [SUM_BY_CITY, COUNT_BY_SEGMENT, SUM_JOINED, SUM_ALONE, TERM, GROUPED_TERM,
-                                 FILTERED_TERM, FILTERED_BY_CITY, BY_CATEGORY,
+                                 FILTERED_TERM, TERM_AND_AVERAGE, FILTERED_BY_CITY, BY_CATEGORY,
                                  plan(joins=JOIN, aggregations=[agg("max", alias="m")])])
 def test_the_registry_and_the_check_agree_on_where_reconciliation_applies(dataset, raw) -> None:
     from app.pipeline.risk import classify
@@ -413,6 +415,38 @@ def test_reconciliation_is_unavailable_when_its_helper_fails(dataset, monkeypatc
     [outcome] = run_high_checks(validated, compiled, result, tables, ["reconciliation"], None, CONFIG)
     assert outcome.outcome == "unavailable"
     assert outcome.detail == "The independent totals could not be computed (QueryDatabaseError)."
+
+
+def test_a_term_next_to_another_measure_is_still_recounted(dataset) -> None:
+    from app.pipeline.risk import classify
+
+    dataset("clean")
+    validated, _, tables = prepare(TERM_AND_AVERAGE)
+    [entry] = [c for c in classify(validated, tables=tables).checks if c.check == "reconciliation"]
+    assert entry.applicable
+    assert (run(TERM_AND_AVERAGE, "reconciliation").outcome, run(TERM_AND_AVERAGE, "reconciliation").detail) == (
+        "passed", None)
+    wrong = run(TERM_AND_AVERAGE, "reconciliation", result=fake(["active", "mean"], [(0, 1.0)]))
+    assert wrong.outcome == "failed" and "'active customer'" in wrong.detail
+
+
+def test_a_term_over_more_than_one_join_cannot_be_recounted(dataset, monkeypatch) -> None:
+    # The sample declares one join; two joins are simulated on the parsed answer query.
+    dataset("clean")
+    validated, compiled, tables = prepare(TERM)
+    result = run_select(compiled.sql)
+    real = high._Context
+
+    class TwoJoins(real):
+        def __init__(self, *args):
+            super().__init__(*args)
+            joins = self.tree.args["joins"]
+            self.tree.set("joins", [*joins, joins[0].copy()])
+
+    monkeypatch.setattr(high, "_Context", TwoJoins)
+    [outcome] = run_high_checks(validated, compiled, result, tables, ["reconciliation"], None, CONFIG)
+    assert (outcome.outcome, outcome.detail) == (
+        "unavailable", "The totals of this plan cannot be recounted independently.")
 
 
 def test_each_reconciliation_part_can_be_turned_off(dataset, execution_spy) -> None:
