@@ -134,6 +134,8 @@ export interface Failure {
   reason: string;
   message: string;
   tried: Stage[];
+  /** A templated, schema-valid way to ask instead (TMP-20); null for service errors. */
+  rephrasing?: string | null;
 }
 
 export type QuestionStatus =

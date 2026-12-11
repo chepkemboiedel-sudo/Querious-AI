@@ -1,7 +1,8 @@
 """One question: clarify -> (plan -> validate -> compile -> execute -> check) x <=3 -> summary.
 
-TMP-14 (Issue #23), TMP-16 (Issue #26) and TMP-19 (Issue #10). RC-03, RC-04, RC-06, RC-09,
-RC-11, RC-20, RC-22, US-03, US-04, US-06; H3, H4, H5, H6, H7, H10; AR-2, AR-3, AR-5, AR-7, AR-12.
+TMP-14 (Issue #23), TMP-16 (Issue #26), TMP-19 (Issue #10) and TMP-20 (Issue #29). RC-03,
+RC-04, RC-06, RC-09, RC-11, RC-12, RC-20, RC-22, US-03, US-04, US-06, US-07; H1, H3, H4, H5, H6,
+H7, H10; AR-2, AR-3, AR-5, AR-7, AR-12.
 
 This is the only path from the API to the pipeline. It reports its current stage through
 ``on_stage`` (understanding, planning, checking, running), and writes an audit event for
@@ -17,6 +18,16 @@ every step, including failures (H10):
 - ``execution`` with the result's metadata (never row values);
 - ``check_result`` for each result check, run under the *running* stage;
 - ``error`` with the stage and message whenever a step fails.
+
+**Early rejection (RC-20, US-07, POLICY P-4, D-5; TMP-20).** First in the understanding
+stage, before the model is called, fixed rules (:mod:`app.pipeline.rejection`) refuse data
+changes, forecasts, causal "why" questions and other unsupported requests. Nothing is planned,
+compiled or run, and the rejection is audited. A question about data the dataset does not
+have is refused as ``missing_data`` when the validator rejects every attempt's plan only for
+naming tables, columns, terms or metrics that do not exist: before anything is compiled.
+Each rejection, and every failure about the question, carries a templated, schema-valid
+rephrasing. A failed model call (unavailable, timed out, rate-limited, not configured) ends
+the run at once with a clear service error and nothing partial (RC-12).
 
 **Clarification (H7, RC-20, P-2).** The understanding stage asks the ambiguity check
 (:mod:`app.pipeline.ambiguity`) whether the question has more than one meaning. If it does,
@@ -73,6 +84,7 @@ from app.pipeline.executor import NoActiveDatasetError, QueryError, QueryResult,
 from app.pipeline.explain import explain_plan, summarize
 from app.pipeline.ir import PlanSchemaError
 from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
+from app.pipeline.rejection import MISSING_DATA_CODES, reject_early, suggest
 from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_plan
 
@@ -94,6 +106,19 @@ REASONS = {
     "no_dataset": "No dataset is loaded. Load the sample dataset or upload a CSV, then ask again.",
     "semantic_layer": "The business terms for this dataset could not be read, so nothing was run.",
     "provider": "The AI planning service did not answer, so nothing was run on your data.",
+    "service_unavailable": "The AI planning service is not available right now, so nothing was run on "
+                           "your data. Try again in a moment.",
+    "service_rate_limited": "The AI planning service is busy and refused more requests for now, so "
+                            "nothing was run on your data. Wait a minute, then try again.",
+    "service_not_configured": "The AI planning service is not set up on this computer (its API key or "
+                              "model name is missing), so nothing was run.",
+    "data_change": "Querious only reads your data and never changes it, so nothing was run.",
+    "forecast": "Querious answers questions about data that already exists. It does not forecast "
+                "or predict future values, so nothing was run.",
+    "causal": "Querious can show what your data contains, but not why it happened, so nothing was run.",
+    "unsupported": "This is not something Querious can do with your data, so nothing was run.",
+    "missing_data": "Your dataset does not have the data this question asks about, so nothing was "
+                    "run on your data.",
     "ambiguity": "Querious could not check whether your question has more than one meaning, so "
                  "nothing was run.",
     "rephrase": "No meaning was chosen, so nothing was run. Rephrase your question and ask again.",
@@ -105,6 +130,19 @@ REASONS = {
     "query": "The query did not finish on your data, so there is no answer to show.",
     "checks": "The result did not pass its checks, so there is no answer to show.",
 }
+
+#: Failures about the question itself: these come with a rephrasing suggestion.
+REPHRASED = frozenset({"data_change", "forecast", "causal", "unsupported", "missing_data",
+                       "plan_invalid", "plan_rejected", "compile", "query", "checks"})
+
+#: How each kind of failed model call is reported (RC-12).
+SERVICE_REASONS = {"unavailable": "service_unavailable", "timeout": "service_unavailable",
+                   "rate_limited": "service_rate_limited", "not_configured": "service_not_configured"}
+
+
+def _service_reason(exc: ProviderError) -> str:
+    return SERVICE_REASONS.get(exc.kind, "provider")
+
 
 #: The result checks, run under the running stage: the base checks (TMP-18, Issue #28). Each
 #: returns one outcome; only ``failed`` blocks the answer, and nothing here retries (TMP-19).
@@ -140,6 +178,8 @@ class Failure:
     stage: Stage
     tried: tuple[Stage, ...]
     attempts: int = 0  # planning attempts made (0 if it stopped before planning)
+    # A templated, schema-valid way to ask instead (TMP-20); names only, no data values (H5).
+    rephrasing: str | None = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +229,7 @@ class _Run:
         self.outcome = Outcome(question_id)
         self.chosen_meaning: dict[str, str | None] | None = None
         self.attempt = 1  # the attempt events are written under
+        self.tables: list[Any] = []  # the active dataset's tables, for rephrasing suggestions
 
     def stage(self, name: Stage) -> None:
         self.outcome.stages.append(name)
@@ -198,8 +239,9 @@ class _Run:
     def fail(self, name: Stage, reason: str, error: str | None) -> Outcome:
         """Stop with ``reason``. ``error`` is audited; ``None`` means nothing went wrong to record."""
         self.record_error(name, reason, error)
+        suggestion = suggest(reason, self.tables) if reason in REPHRASED else None
         self.outcome.failure = Failure(reason, REASONS[reason], name, tuple(self.outcome.stages),
-                                       self.outcome.attempts)
+                                       self.outcome.attempts, suggestion.text if suggestion else None)
         return self.outcome
 
     def record_error(self, name: Stage, reason: str, error: str | None) -> None:
@@ -212,12 +254,13 @@ class _Run:
         try:
             return provider if isinstance(provider, LLMProvider) else provider()
         except ProviderError as exc:
-            return self.fail(name, "provider", f"{exc.kind}: {exc}")
+            return self.fail(name, _service_reason(exc), f"{exc.kind}: {exc}")
 
     def plan_and_run(self, question: str, summary: Any, semantic: Any, model: LLMProvider,
                      interpretation: dict[str, Any] | None) -> Outcome:
         """Plan, check and run, correcting on concrete signals, at most ``MAX_ATTEMPTS`` times."""
         feedback: PlanValidationError | PlanSchemaError | str | None = None
+        failed: list[_Retry] = []
         for attempt in range(1, MAX_ATTEMPTS + 1):
             self.attempt = self.outcome.attempts = attempt
             if self.on_attempt is not None:
@@ -225,7 +268,13 @@ class _Run:
             result = self._attempt(question, summary, semantic, model, interpretation, feedback)
             if isinstance(result, Outcome):
                 return result
+            failed.append(result)
             if attempt == MAX_ATTEMPTS:  # the third failure: honest failure, no number (H5, H6)
+                if _missing_data(failed):
+                    # Audit the classification itself, under the last attempt (H10).
+                    return self.fail(result.stage, "missing_data",
+                                     "Missing data: every attempt's plan was refused only for naming "
+                                     "tables, columns, terms or metrics the dataset does not have.")
                 return self.fail(result.stage, result.reason, None)
             feedback = result.feedback
         raise AssertionError("unreachable")  # pragma: no cover
@@ -253,7 +302,7 @@ class _Run:
         except ProviderError as exc:
             audit.append(PlanAttemptEvent(question_id=question_id, attempt=attempt, plan=None,
                                           model=model.model_name))
-            return fail("planning", "provider", f"{exc.kind}: {exc}")
+            return fail("planning", _service_reason(exc), f"{exc.kind}: {exc}")
         audit.append(PlanAttemptEvent(question_id=question_id, attempt=attempt,
                                       plan=drafted.plan.model_dump(mode="json"),
                                       model=drafted.model, prompt_version=drafted.prompt_version))
@@ -326,6 +375,18 @@ class _Run:
         return self.outcome
 
 
+def _missing_data(failed: list[_Retry]) -> bool:
+    """Every attempt was refused by the validator only for names the dataset does not have (US-07).
+
+    Then nothing was compiled or run. One attempt that failed any other way (it ran, or its
+    plan was malformed) means the run is not called missing data.
+    """
+    return bool(failed) and all(
+        retry.reason == "plan_rejected" and isinstance(retry.feedback, PlanValidationError)
+        and retry.feedback.issues and all(i.code in MISSING_DATA_CODES for i in retry.feedback.issues)
+        for retry in failed)
+
+
 def run_question(
     question_id: str,
     question: str,
@@ -352,10 +413,16 @@ def run_question(
                                    dataset_fingerprint=summary.fingerprint if summary else None))
     if summary is None:
         return run.fail("understanding", "no_dataset", "No active dataset.")
+    run.tables = summary.tables
     try:
         semantic = loader.active_semantic_layer()
     except loader.DatasetError as exc:
         return run.fail("understanding", "semantic_layer", str(exc))
+    # Early rejection by fixed rules, before the model is called (RC-20, P-4, D-5; H1).
+    rejection = reject_early(question)
+    if rejection is not None:
+        return run.fail("understanding", rejection.kind,
+                        f"Early rejection: {rejection.kind} (rule {rejection.rule}).")
     model = run.provider("understanding", provider)
     if isinstance(model, Outcome):
         return model
@@ -364,7 +431,7 @@ def run_question(
     except AmbiguityOutputError as exc:
         return run.fail("understanding", "ambiguity", f"{exc.model} {exc.prompt_version}: {exc}")
     except ProviderError as exc:
-        return run.fail("understanding", "provider", f"{exc.kind}: {exc}")
+        return run.fail("understanding", _service_reason(exc), f"{exc.kind}: {exc}")
     run.audit.append(ClarificationEvent(
         question_id=question_id, ambiguous=check.ambiguous, model_flagged=check.model_flagged,
         alternatives=[a.for_audit() for a in check.alternatives], rejected=list(check.rejected),
@@ -406,6 +473,7 @@ def continue_question(
     # Revalidate against what is active now, not what was active when the choices were made.
     interpretation = alternative.interpretation
     summary, semantic, issues = loader.active_dataset(), None, []
+    run.tables = summary.tables if summary is not None else []
     if summary is None or summary.fingerprint != clarification.dataset_fingerprint:
         issues = [{"field": "(dataset)", "code": "dataset_changed",
                    "problem": "the loaded dataset is not the one the choices were checked against"}]

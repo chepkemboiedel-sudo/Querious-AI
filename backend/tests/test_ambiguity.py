@@ -334,7 +334,7 @@ def test_malformed_ambiguity_answer_fails_honestly_and_runs_nothing(sample, exec
 
 def test_provider_failure_in_the_check_runs_nothing(sample, execution_spy) -> None:
     outcome = run_question("q-down", QUESTION, MockProvider([ProviderError("timeout", "slow")]), today=TODAY)
-    assert outcome.failure.reason == "provider" and outcome.failure.stage == "understanding"
+    assert outcome.failure.reason == "service_unavailable" and outcome.failure.stage == "understanding"
     execution_spy.assert_nothing_ran()
 
 
