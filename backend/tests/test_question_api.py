@@ -96,7 +96,7 @@ def test_no_step_waits_for_confirmation_between_validation_and_execution(sample)
     # One call runs every stage through to the answer; there is no pause or second call.
     outcome = run_question("q-no-pause", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.answer is not None
-    assert event_types("q-no-pause") == ["question", "clarification", "plan_attempt", "compiled_query",
+    assert event_types("q-no-pause") == ["question", "clarification", "plan_attempt", "risk_classification", "compiled_query",
                                         "execution", "check_result", "check_result", "check_result"]
 
 
@@ -128,7 +128,7 @@ def test_every_step_writes_audit_events_with_plan_sql_model_and_fingerprint(clie
     question_id = ask(client)
     wait(client, question_id)
     events = {s.event.event_type: s.event for s in AuditStore().read(question_id)}
-    assert list(events) == ["question", "clarification", "plan_attempt", "compiled_query",
+    assert list(events) == ["question", "clarification", "plan_attempt", "risk_classification", "compiled_query",
                             "execution", "check_result"]
     assert events["question"].dataset_fingerprint == loader.active_dataset().fingerprint
     assert events["plan_attempt"].model == "mock-model"
@@ -265,7 +265,7 @@ def test_no_sql_reaches_the_browser_before_or_after_execution(client, sample, us
     monkeypatch.setattr(question, "run_select", spy)
     current["id"] = ask(client)
     final = wait(client, current["id"])
-    sql = AuditStore().read(current["id"])[3].event.sql
+    sql = next(s.event.sql for s in AuditStore().read(current["id"]) if s.event.event_type == "compiled_query")
     for text in seen + [json.dumps(final)]:
         assert sql not in text
         assert '"sql"' not in text
@@ -279,7 +279,7 @@ def test_events_endpoint_returns_the_audit_trail_after_the_run(client, sample, u
     wait(client, question_id)
     body = client.get(f"/questions/{question_id}/events").json()
     assert [e["event_type"] for e in body["events"]] == ["question", "clarification", "plan_attempt",
-                                                         "compiled_query", "execution", "check_result", "check_result", "check_result"]
+                                                         "risk_classification", "compiled_query", "execution", "check_result", "check_result", "check_result"]
     assert [e["sequence"] for e in body["events"]] == sorted(e["sequence"] for e in body["events"])
 
 

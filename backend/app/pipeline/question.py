@@ -14,6 +14,8 @@ every step, including failures (H10):
 - ``clarification_choice`` with the user's choice and its revalidation;
 - ``plan_attempt`` with the drafted plan (or ``None``), the model identifier and the prompt
   version, so every plan is stored and results can be reproduced (RC-06);
+- ``risk_classification`` with the validated plan's RC-18 risk class, the rules behind it, its
+  registry checks and the policy versions (TMP-22); every corrected plan is classified again;
 - ``compiled_query`` with the SQL, the resolved plan and the dates it used;
 - ``execution`` with the result's metadata (never row values);
 - ``check_result`` for each result check, run under the *running* stage;
@@ -75,6 +77,7 @@ from app.audit.events import (
     ExecutionEvent,
     PlanAttemptEvent,
     QuestionEvent,
+    RiskClassificationEvent,
 )
 from app.pipeline import loader
 from app.pipeline.ambiguity import Alternative, AmbiguityOutputError, check_ambiguity, revalidate
@@ -85,6 +88,7 @@ from app.pipeline.explain import explain_plan, summarize
 from app.pipeline.ir import PlanSchemaError
 from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
 from app.pipeline.rejection import MISSING_DATA_CODES, reject_early, suggest
+from app.pipeline.risk import classify
 from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_plan
 
@@ -362,6 +366,10 @@ class _Run:
             validated: ValidatedPlan = validate_plan(drafted.plan, summary.tables, semantic)
         except PlanValidationError as exc:
             return self._signal("checking", "plan_rejected", str(exc), exc)
+        # The RC-18 risk class, by fixed rules (no model). A question whose meaning the user chose
+        # on the Clarify screen required semantic clarification, so it is High.
+        risk = classify(validated, clarified=interpretation is not None, tables=summary.tables)
+        audit.append(RiskClassificationEvent(question_id=question_id, attempt=attempt, **risk.for_audit()))
         try:
             compiled = compile_plan(validated, semantic, today=self.today)
         except (CompileError, UnsafeSQLError) as exc:

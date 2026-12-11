@@ -37,6 +37,12 @@ base result checks (RC-03, RISK-02):
 
 ``passed`` stays, true for ``passed`` and ``warning``.
 
+Version 5 (ADR 0004, Issue #31) adds one type, for the risk classifier (RC-18, US-11):
+
+- ``risk_classification``: one per validated plan, so every corrected plan is classified again.
+  It holds the risk class, the RC-18 rules that applied, each registry check with whether it
+  applies, is mandatory and is built yet, and the risk-policy and check-registry versions.
+
 Older rows read back with the new fields at their defaults.
 
 **Extending.** A new event type is a new model added to :data:`AuditEvent`; a new field on
@@ -66,7 +72,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
-EVENT_SCHEMA_VERSION = 4
+EVENT_SCHEMA_VERSION = 5
 
 # Same folder as the dataset (app.pipeline.storage). Read here directly because the audit
 # package does not import the pipeline (ARCHITECTURE Section 4).
@@ -182,8 +188,25 @@ class ClarificationChoiceEvent(_EventBase):
     issues: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class RiskClassificationEvent(_EventBase):
+    """v5: the validated plan's risk class and its checks (RC-18, US-11; ADR 0004).
+
+    ``rules`` lists each RC-18 rule that applied (``rule``, ``risk_class``, ``reason``); the class
+    is the highest of them. ``checks`` lists every registry check (``check``, ``applicable``,
+    ``mandatory``, ``implemented``, ``detail``, ``planned_in``). Names and fixed text only, never
+    row values (H4). ``policy_version`` and ``registry_version`` name the rules and registry used.
+    """
+
+    event_type: Literal["risk_classification"] = "risk_classification"
+    risk_class: Literal["low", "medium", "high"]
+    rules: list[dict[str, Any]] = Field(default_factory=list)
+    checks: list[dict[str, Any]] = Field(default_factory=list)
+    policy_version: Text
+    registry_version: Text
+
+
 Event = Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent, CompiledQueryEvent,
-              ExecutionEvent, ClarificationEvent, ClarificationChoiceEvent]
+              ExecutionEvent, ClarificationEvent, ClarificationChoiceEvent, RiskClassificationEvent]
 
 AuditEvent = Annotated[
     Event,
@@ -191,7 +214,8 @@ AuditEvent = Annotated[
 ]
 _EVENT_ADAPTER: TypeAdapter[Any] = TypeAdapter(AuditEvent)
 KNOWN_EVENT_TYPES = frozenset({"question", "plan_attempt", "error", "check_result", "compiled_query",
-                               "execution", "clarification", "clarification_choice"})
+                               "execution", "clarification", "clarification_choice",
+                               "risk_classification"})
 
 
 class UnknownEvent(BaseModel):

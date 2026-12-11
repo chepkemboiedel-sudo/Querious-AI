@@ -202,7 +202,7 @@ def test_empty_result_is_released_with_a_warning_and_no_retry(sample) -> None:
     ("margin rate", False), ("amount", False), ("pctl", False), ("percentile", False),
 ])
 def test_percentage_columns_are_found_by_name(column, is_percentage) -> None:
-    assert base._is_percentage(column, CONFIG) is is_percentage
+    assert base.is_percentage_column(column, CONFIG) is is_percentage
 
 
 @pytest.mark.parametrize(("value", "expected"), [
