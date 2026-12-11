@@ -260,6 +260,7 @@ class _Run:
                      interpretation: dict[str, Any] | None) -> Outcome:
         """Plan, check and run, correcting on concrete signals, at most ``MAX_ATTEMPTS`` times."""
         feedback: PlanValidationError | PlanSchemaError | str | None = None
+        failed: list[_Retry] = []
         for attempt in range(1, MAX_ATTEMPTS + 1):
             self.attempt = self.outcome.attempts = attempt
             if self.on_attempt is not None:
@@ -267,8 +268,14 @@ class _Run:
             result = self._attempt(question, summary, semantic, model, interpretation, feedback)
             if isinstance(result, Outcome):
                 return result
+            failed.append(result)
             if attempt == MAX_ATTEMPTS:  # the third failure: honest failure, no number (H5, H6)
-                return self.fail(result.stage, _final_reason(result), None)
+                if _missing_data(failed):
+                    # Audit the classification itself, under the last attempt (H10).
+                    return self.fail(result.stage, "missing_data",
+                                     "Missing data: every attempt's plan was refused only for naming "
+                                     "tables, columns, terms or metrics the dataset does not have.")
+                return self.fail(result.stage, result.reason, None)
             feedback = result.feedback
         raise AssertionError("unreachable")  # pragma: no cover
 
@@ -368,16 +375,16 @@ class _Run:
         return self.outcome
 
 
-def _final_reason(retry: _Retry) -> str:
-    """The reason the run fails with after its last attempt.
+def _missing_data(failed: list[_Retry]) -> bool:
+    """Every attempt was refused by the validator only for names the dataset does not have (US-07).
 
-    A validator rejection only for names the dataset does not have is missing data (US-07).
+    Then nothing was compiled or run. One attempt that failed any other way (it ran, or its
+    plan was malformed) means the run is not called missing data.
     """
-    feedback = retry.feedback
-    if (retry.reason == "plan_rejected" and isinstance(feedback, PlanValidationError) and feedback.issues
-            and all(issue.code in MISSING_DATA_CODES for issue in feedback.issues)):
-        return "missing_data"
-    return retry.reason
+    return bool(failed) and all(
+        retry.reason == "plan_rejected" and isinstance(retry.feedback, PlanValidationError)
+        and retry.feedback.issues and all(i.code in MISSING_DATA_CODES for i in retry.feedback.issues)
+        for retry in failed)
 
 
 def run_question(

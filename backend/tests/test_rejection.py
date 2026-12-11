@@ -187,7 +187,22 @@ def test_missing_data_stops_before_compilation_with_a_reason_and_rephrasing(samp
     execution_spy.assert_nothing_ran()
     logged = events("q-missing")
     assert "compiled_query" not in {e.event_type for e in logged}
-    assert [e.attempt for e in logged if e.event_type == "error"] == [1, 2, 3]
+    errors = [e for e in logged if e.event_type == "error"]
+    # One validator error per attempt, then the missing-data classification itself (H10).
+    assert [e.attempt for e in errors] == [1, 2, 3, 3]
+    assert errors[-1].message.startswith("Missing data:") and errors[-1].stage == "checking"
+
+
+def test_missing_data_needs_every_attempt_refused_for_unknown_names(sample, execution_spy) -> None:
+    # Attempt 1 runs and fails a check; attempts 2 and 3 name a missing column. Something ran,
+    # so this is not missing data ("nothing was run" would be false): it stays plan_rejected.
+    fanout = {"ir_version": 1, "source_table": "customers", "joins": ["orders_to_customers"],
+              "aggregations": [{"kind": "aggregate", "function": "count",
+                                "column": {"table": "customers", "column": "customer_id"}, "alias": "n"}],
+              "group_by": [{"table": "customers", "column": "segment"}]}
+    outcome = run_question("q-mixed", "Customers by region?", MockProvider([CLEAR, fanout, REGION_PLAN, REGION_PLAN]))
+    assert outcome.failure.reason == "plan_rejected"
+    assert not any(e.event_type == "error" and e.message.startswith("Missing data:") for e in events("q-mixed"))
 
 
 def test_other_validator_rejections_are_not_called_missing_data(sample) -> None:
@@ -314,8 +329,11 @@ def test_every_rejection_and_failure_is_audited(sample) -> None:
         "q-a2": ("Count orders by status", MockProvider([ProviderError("rate_limited", "429")])),
         "q-a3": ("What was total revenue by region in 2025?", MockProvider([CLEAR] + [REGION_PLAN] * 3)),
     }
+    expected = {"q-a1": "Early rejection: causal", "q-a2": "rate_limited", "q-a3": "Missing data:"}
     for question_id, (text, mock) in cases.items():
         outcome = run_question(question_id, text, mock)
         assert outcome.failure is not None
         logged = events(question_id)
         assert logged[0].event_type == "question" and logged[-1].event_type == "error"
+        # The failure's own classification is recorded, not only the steps before it.
+        assert expected[question_id] in logged[-1].message
