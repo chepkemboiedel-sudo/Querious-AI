@@ -13,9 +13,10 @@ fixed rules over the plan. No model is involved (H1, H6). The highest applicable
 - **High:** any declared join (including one a business term brings in), two or more derived
   transformations, or a question that required semantic clarification (the user chose a meaning).
 
-A *derived transformation* is a value the query computes rather than reads: each measure other
-than a plain row count, and the time bucket. A plain count (``count``, or a metric whose
-aggregation is ``count``) is the only aggregation that stays Low; ``count_distinct`` is Medium.
+A *derived transformation* is a measure other than a plain row count (owner decision on #31:
+measures only, so one measure per time bucket stays Medium, as RC-18 lists time bucketing as
+Medium). A plain count (``count``, or a metric whose aggregation is ``count``) is the only
+aggregation that stays Low; ``count_distinct`` is Medium (owner decision on #31).
 
 Only a :class:`~app.pipeline.validator.ValidatedPlan` is classified. An unsupported operation
 never gets here: the plan schema and the validator reject it first, whatever its risk.
@@ -118,9 +119,8 @@ class _Facts:
         return False  # a term counts distinct values over a join
 
     def derived(self) -> int:
-        """Derived transformations: measures other than a plain count, and the time bucket."""
-        measures = sum(1 for m in self.plan.aggregations if not self.is_plain_count(m))
-        return measures + (1 if self.plan.time_bucket is not None else 0)
+        """Derived transformations: measures other than a plain count (owner decision on #31)."""
+        return sum(1 for m in self.plan.aggregations if not self.is_plain_count(m))
 
     def reads_columns(self) -> bool:
         """An aggregation reads a column's values (not a plain row count)."""
@@ -157,7 +157,7 @@ def _rules(facts: _Facts) -> list[RiskRule]:
         rules.append(RiskRule("declared_join", "high", "The plan combines tables through a declared join."))
     if facts.derived() >= 2:
         rules.append(RiskRule("derived_transformations", "high",
-                              "The plan computes more than one derived value (aggregations or time buckets)."))
+                              "The plan computes more than one derived measure."))
     if facts.clarified:
         rules.append(RiskRule("clarification", "high",
                               "The question had more than one meaning and needed clarification."))

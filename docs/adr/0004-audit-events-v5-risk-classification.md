@@ -1,6 +1,6 @@
 # ADR 0004: Audit event model version 5 (risk classification)
 
-- Status: Accepted by the owner in the session of 2026-12-11 for Issue #31 (decisions: "New event, ADR 0004", and "List them, mark planned"). The PR waits for the owner's approval before merge.
+- Status: Accepted by the owner for Issue #31 on 2026-12-11. The owner decided: "New event, ADR 0004"; "List them, mark planned"; and confirmed the policy-versions shape as two separate strings, `risk-policy-v1` and `check-registry-v1`. The owner records these decisions on the Issue. This ADR ships in the same PR as the code, as ADRs 0001–0003 did, and the owner's approval of that PR covers it.
 - Date: 2026-12-11
 - Rule or contract affected: the 🔒 audit event model (ARCHITECTURE.md §5, `backend/app/audit/events.py`). The 🔒 policy-versions contract gets its first shape in `backend/app/pipeline/risk.py`. No hard rule changes.
 

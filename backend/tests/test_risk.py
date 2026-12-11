@@ -148,9 +148,13 @@ FIXTURES = {
                                   "high", ["declared_join", "aggregation"]),
     "two derived measures": (plan(aggregations=[agg("sum", alias="total"), agg("avg", alias="average")]),
                              "high", ["derived_transformations", "aggregation"]),
+    # Owner decision on #31: only measures count, so one measure per time bucket stays Medium.
     "a sum per month": (plan(aggregations=[agg("sum")],
                              time_bucket={"column": ORDER_DATE, "unit": "month", "alias": "month"}),
-                        "high", ["derived_transformations", "aggregation", "time_bucketing"]),
+                        "medium", ["aggregation", "time_bucketing"]),
+    "two sums per month": (plan(aggregations=[agg("sum", alias="a"), agg("max", alias="b")],
+                                time_bucket={"column": ORDER_DATE, "unit": "month", "alias": "month"}),
+                           "high", ["derived_transformations", "aggregation", "time_bucketing"]),
 }
 
 
@@ -323,6 +327,16 @@ def test_a_plan_that_fails_validation_gets_no_class(sample, execution_spy) -> No
     outcome = run_question("q-risk-x", "Running total?", MockProvider([CLEAR] + [unsupported] * 3), today=TODAY)
     assert outcome.failure is not None and outcome.failure.reason == "plan_invalid"
     assert risk_events("q-risk-x") == []
+    execution_spy.assert_nothing_ran()
+
+
+def test_a_plan_that_would_be_high_but_fails_validation_gets_no_class(sample, execution_spy) -> None:
+    # An undeclared join with a sum would be High if accepted; the validator rejects it first.
+    undeclared = plan(columns=[CATEGORY], joins=["not_declared"], aggregations=[agg("sum", alias="t")],
+                      group_by=[CATEGORY])
+    outcome = run_question("q-risk-y", "Total by category?", MockProvider([CLEAR] + [undeclared] * 3), today=TODAY)
+    assert outcome.failure is not None and outcome.failure.reason in ("plan_rejected", "missing_data")
+    assert risk_events("q-risk-y") == []
     execution_spy.assert_nothing_ran()
 
 
