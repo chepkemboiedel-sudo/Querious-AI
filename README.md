@@ -22,6 +22,8 @@ pytest                              # tests use the mock LLM provider only; no n
 uvicorn app.main:app --reload       # http://127.0.0.1:8000/health -> {"status": "ok"}
 ```
 
+The backend checks `backend/app/pipeline/checks/base_checks.yaml` (the result checks and their thresholds) when it starts. If that file is missing or malformed, it does not start, and the error names the file and the problem.
+
 `pytest` skips the slow, local-only timing test (a generated 50 MB CSV must load within 10 seconds, US-01). Run it on request with `pytest -m slow`. CI does not run it.
 
 ### Your dataset

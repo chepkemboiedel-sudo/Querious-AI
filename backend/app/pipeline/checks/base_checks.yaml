@@ -3,6 +3,8 @@
 # Approved by the owner on Issue #28 (OD-5, 2026-12-10: "all recommendations"). Changing any
 # value here bumps `version`, which is recorded with every check outcome in the audit log.
 # The format is checked by backend/app/pipeline/checks/base.py (BaseChecksConfig).
+# It is checked when the backend starts: if this file is missing or malformed, the backend
+# does not start (owner decision on #28, option C).
 
 version: base-checks-v1
 
