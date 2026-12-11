@@ -362,7 +362,7 @@ def test_a_medium_plan_runs_its_mandatory_checks_before_release(sales, execution
     assert medium_events["null_handling"].outcome == "warning"
     [risk] = [s.event for s in AuditStore().read("q-medium") if s.event.event_type == "risk_classification"]
     mandatory = {c["check"] for c in risk.checks if c["mandatory"] and c["implemented"]}
-    assert set(medium_events) == mandatory & set(MEDIUM_CHECKS) and risk.registry_version == "check-registry-v2"
+    assert set(medium_events) == mandatory & set(MEDIUM_CHECKS) and risk.registry_version == "check-registry-v3"
     # Helper SELECTs went through the executor's gate; one answer SELECT; no extra attempt (RC-23).
     purposes = [p for p, _ in execution_spy.statements]
     assert purposes.count("answer") == 1 and "helper" in purposes

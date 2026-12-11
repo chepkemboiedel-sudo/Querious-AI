@@ -23,10 +23,10 @@ never gets here: the plan schema and the validator reject it first, whatever its
 
 **The registry (RC-18).** :data:`REGISTRY` lists each check, the classes for which it is
 mandatory, and when it applies. A check is mandatory for a plan when its class is listed and
-the check applies. The Medium-risk checks are built (TMP-23a, #32). The High-risk join checks
-(TMP-23b, #33) are listed with ``implemented`` false (owner decision on #31), so the log shows
-which mandatory checks a plan has not run yet; they do not block until #33 builds them (owner
-decision 5A on #32). Nothing here runs a check: :mod:`app.pipeline.question` runs the mandatory,
+the check applies. The Medium-risk checks are built (TMP-23a, #32), and so are the High-risk
+checks (TMP-23b, #33): join cardinality, reconciliation and chosen_meaning (owner decision 3 on
+#33). A check listed with ``implemented`` false would be logged as not run and would not block
+(owner decision on #31 and 5A on #32); none is today. Nothing here runs a check: :mod:`app.pipeline.question` runs the mandatory,
 built ones.
 
 Reasons and details hold rule names and fixed text only, never data values (H4).
@@ -39,6 +39,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from app.pipeline.checks.base import BaseChecksConfig, is_percentage_column, load_config
+from app.pipeline.checks.high import reconciliation_applies
 from app.pipeline.ir import AggregateMeasure, BetweenFilter, CompareFilter, MetricMeasure, RelativeDateFilter
 from app.pipeline.validator import ValidatedPlan
 
@@ -46,7 +47,7 @@ __all__ = ["CHECK_REGISTRY_VERSION", "CheckApplicability", "REGISTRY", "RISK_CLA
            "RegistryEntry", "RiskAssessment", "RiskClass", "RiskRule", "classify"]
 
 RISK_POLICY_VERSION = "risk-policy-v1"
-CHECK_REGISTRY_VERSION = "check-registry-v2"  # v2: Medium checks built; null_handling covers filters (#32)
+CHECK_REGISTRY_VERSION = "check-registry-v3"  # v2: Medium checks (#32); v3: High checks and chosen_meaning (#33)
 
 RiskClass = Literal["low", "medium", "high"]
 RISK_CLASSES: tuple[RiskClass, ...] = ("low", "medium", "high")
@@ -130,6 +131,10 @@ class _Facts:
                 continue
             return True
         return False
+
+    def reconcilable(self) -> bool:
+        """The reconciliation check's own rule (one source, so the two always agree)."""
+        return reconciliation_applies(self.validated)
 
     def date_filtered(self) -> bool:
         for f in self.plan.filters:
@@ -249,13 +254,19 @@ REGISTRY: tuple[RegistryEntry, ...] = (
     RegistryEntry("join_cardinality", HIGH_ONLY,
                   _when(lambda f: bool(f.validated.joins), "Applies: the plan uses a declared join.",
                         "Not applicable: the plan uses no join."),
-                  implemented=False, planned_in="TMP-23b (#33)"),
+                  implemented=True),
     RegistryEntry("reconciliation", HIGH_ONLY,
-                  _when(lambda f: bool(f.plan.aggregations or f.plan.filters or f.validated.terms),
-                        "Applies: an independent reconciliation or filter/definition check of the "
-                        "triggering operation.",
-                        "Not applicable: the plan has no aggregation, filter or definition to check."),
-                  implemented=False, planned_in="TMP-23b (#33)"),
+                  _when(_Facts.reconcilable,
+                        "Applies: a sum or count that groups rows or uses a join, or an ungrouped, unfiltered "
+                        "term, is recounted independently.",
+                        "Not applicable: no sum or count with groups or a join, and no ungrouped, unfiltered "
+                        "term, to recount."),
+                  implemented=True),
+    # Added in TMP-23b (#33, owner decision 3): the High trigger "the question needed clarification".
+    RegistryEntry("chosen_meaning", HIGH_ONLY,
+                  _when(lambda f: f.clarified, "Applies: the user chose a meaning on the Clarify screen.",
+                        "Not applicable: no meaning was chosen."),
+                  implemented=True),
 )
 
 

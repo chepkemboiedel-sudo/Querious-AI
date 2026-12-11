@@ -201,20 +201,19 @@ def test_only_a_validated_plan_is_classified(layer) -> None:
 # --- the versioned registry -----------------------------------------------------------------
 
 def test_the_registry_is_versioned_and_lists_every_rc18_check() -> None:
-    assert RISK_POLICY_VERSION == "risk-policy-v1" and CHECK_REGISTRY_VERSION == "check-registry-v2"
+    assert RISK_POLICY_VERSION == "risk-policy-v1" and CHECK_REGISTRY_VERSION == "check-registry-v3"
     by_name = {e.check: e for e in REGISTRY}
     assert len(by_name) == len(REGISTRY)  # one entry per check
     every = {"schema_validation", "read_only_safety", "execution_limits", "empty_result",
              "impossible_percentage", "row_multiplication"}
     medium = {"aggregate_type", "null_handling", "grouping_grain", "date_boundary"}
-    high = {"join_cardinality", "reconciliation"}
+    high = {"join_cardinality", "reconciliation", "chosen_meaning"}
     assert set(by_name) == every | medium | high
     assert all(by_name[c].classes == {"low", "medium", "high"} and by_name[c].implemented for c in every)
     assert all(by_name[c].classes == {"medium", "high"} for c in medium)
     assert all(by_name[c].classes == {"high"} for c in high)
-    # The Medium checks are built (#32); the High ones are listed as planned (owner decision on #31).
-    assert all(by_name[c].implemented and by_name[c].planned_in is None for c in medium)
-    assert all(not by_name[c].implemented and by_name[c].planned_in == "TMP-23b (#33)" for c in high)
+    # The Medium checks are built (#32), and so are the High ones (#33).
+    assert all(by_name[c].implemented and by_name[c].planned_in is None for c in medium | high)
 
 
 def test_a_low_plan_needs_only_the_checks_every_class_needs(layer) -> None:
@@ -250,7 +249,9 @@ def test_a_high_join_plan_needs_its_join_checks(layer) -> None:
                              group_by=[CITY]), layer)
     mandatory = set(assessment.mandatory_checks)
     assert {"row_multiplication", "join_cardinality", "reconciliation"} <= mandatory
-    assert not check(assessment, "join_cardinality").implemented  # recorded as not run yet
+    assert check(assessment, "join_cardinality").implemented and check(assessment, "reconciliation").implemented
+    # No meaning was chosen, so chosen_meaning does not apply.
+    assert not check(assessment, "chosen_meaning").applicable
 
 
 def test_a_percentage_column_makes_the_percentage_check_apply() -> None:
@@ -341,10 +342,12 @@ def test_a_plan_that_would_be_high_but_fails_validation_gets_no_class(sample, ex
 
 
 def test_a_chosen_meaning_is_classified_high(sample) -> None:
-    single_table = plan(columns=[AMOUNT])  # Low on its own; High because a meaning was chosen
-    mock = MockProvider([AMBIGUOUS, single_table])
+    # Medium on its own (one table, grouped); High because a meaning was chosen. The plan uses the
+    # chosen meaning, "by category", or the High check chosen_meaning (#33) would refuse it.
+    by_category = plan(aggregations=[agg("sum", alias="total amount")], group_by=[CATEGORY])
+    mock = MockProvider([AMBIGUOUS, by_category])
     first = run_question("q-risk-c", "Total amount by place?", mock, today=TODAY)
-    outcome = continue_question("q-risk-c", "Total amount by place?", first.clarification, 1, mock, today=TODAY)
+    outcome = continue_question("q-risk-c", "Total amount by place?", first.clarification, 2, mock, today=TODAY)
     assert outcome.answer is not None
     [event] = risk_events("q-risk-c")
     assert event.risk_class == "high" and event.rules[0]["rule"] == "clarification"

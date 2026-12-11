@@ -12,7 +12,7 @@ from app.audit.events import AuditStore
 from app.llm.mock import MockProvider
 from app.pipeline import loader
 from app.pipeline.question import continue_question, run_question
-from tests.test_ambiguity import AMBIGUOUS, CLEAR, PLAN_BY_CITY, QUESTION, TODAY, api_mock, ask, settle  # noqa: F401
+from tests.test_ambiguity import AMBIGUOUS, CLEAR, PLAN_BY_CITY, PLAN_BY_SEGMENT, QUESTION, TODAY, api_mock, ask, settle  # noqa: F401
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def test_a_clear_question_has_no_chosen_meaning(sample) -> None:
 
 def test_api_answer_response_returns_the_chosen_meaning(client, sample, api_mock) -> None:
     api_mock.add_response(AMBIGUOUS)
-    api_mock.add_response(PLAN_BY_CITY)
+    api_mock.add_response(PLAN_BY_SEGMENT)
     question_id = ask(client)
     offered = settle(client, question_id)["alternatives"]
     assert client.post(f"/questions/{question_id}/selection", json={"alternative_id": 2}).status_code == 202

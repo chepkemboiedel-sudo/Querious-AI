@@ -52,11 +52,10 @@ Nothing else retries: not an empty result (a warning, POLICY P-8), not an ``unav
 check, not a provider failure, and not a compile error (deterministic code refusing a checked
 plan).
 
-**Mandatory checks (RC-18, US-11; TMP-22, TMP-23a).** The base checks run for every plan; the
-Medium-risk checks run when the risk classifier makes them mandatory. A mandatory, built check
-that comes back ``unavailable`` stops the run with honest failure (``checks_unavailable``), no
-retry and no number (owner decision 5A on #32). Checks listed for #33 but not built yet do not
-block. The model is never asked to judge its own answer. Every attempt writes its own
+**Mandatory checks (RC-18, US-11; TMP-22, TMP-23a, TMP-23b).** The base checks run for every
+plan; the Medium- and High-risk checks run when the risk classifier makes them mandatory. A
+mandatory, built check that comes back ``unavailable``, or gives no outcome, stops the run with
+honest failure (``checks_unavailable``), no retry and no number (owner decision 5A on #32). The model is never asked to judge its own answer. Every attempt writes its own
 ``plan_attempt``, ``compiled_query``, ``execution``, ``check_result`` and ``error`` events under
 its attempt number, and every corrected plan goes through the validator again. A failed
 attempt's result is never shown: an answer is built only from the attempt that passed. After
@@ -87,7 +86,17 @@ from app.audit.events import (
 )
 from app.pipeline import loader
 from app.pipeline.ambiguity import Alternative, AmbiguityOutputError, check_ambiguity, revalidate
-from app.pipeline.checks import MEDIUM_CHECKS, CheckOutcome, load_config, load_medium_config, run_base_checks, run_medium_checks
+from app.pipeline.checks import (
+    HIGH_CHECKS,
+    MEDIUM_CHECKS,
+    CheckOutcome,
+    load_config,
+    load_high_config,
+    load_medium_config,
+    run_base_checks,
+    run_high_checks,
+    run_medium_checks,
+)
 from app.pipeline.checks.base import BASE_CHECKS
 from app.pipeline.compiler import CompileError, CompiledQuery, compile_plan
 from app.pipeline.executor import NoActiveDatasetError, QueryError, QueryResult, run_select
@@ -197,6 +206,11 @@ RESULT_CHECKS: ResultChecks = run_base_checks
 #: The Medium-risk checks (TMP-23a, Issue #32), run only when mandatory for the plan.
 MediumChecks = Callable[[ValidatedPlan, CompiledQuery, QueryResult, Any, list[str]], list[CheckOutcome]]
 MEDIUM_RESULT_CHECKS: MediumChecks = run_medium_checks
+
+#: The High-risk checks (TMP-23b, Issue #33), run only when mandatory for the plan. They also get
+#: the meaning the user chose on the Clarify screen, if any.
+HighChecks = Callable[[ValidatedPlan, CompiledQuery, QueryResult, Any, list[str], Any], list[CheckOutcome]]
+HIGH_RESULT_CHECKS: HighChecks = run_high_checks
 
 
 @dataclass(frozen=True)
@@ -411,18 +425,22 @@ class _Run:
                                     columns=list(result.columns), row_count=result.row_count,
                                     truncated=result.truncated, elapsed_ms=result.elapsed_ms))
         # The configurations were validated at startup (app.main); each check's own errors are
-        # recorded as that check's outcome. The Medium-risk checks run only when mandatory.
+        # recorded as that check's outcome. The Medium- and High-risk checks run only when mandatory.
         required = {c.check for c in risk.checks if c.mandatory and c.implemented}
         outcomes = list(RESULT_CHECKS(validated, compiled, result))
         medium = [name for name in MEDIUM_CHECKS if name in required]
         if medium:
             outcomes += MEDIUM_RESULT_CHECKS(validated, compiled, result, summary.tables, medium)
+        high = [name for name in HIGH_CHECKS if name in required]
+        if high:
+            outcomes += HIGH_RESULT_CHECKS(validated, compiled, result, summary.tables, high, interpretation)
         # A mandatory result check that gave no outcome (it is turned off in its configuration)
         # is recorded as unavailable, so it cannot be skipped silently (#32 review, 5A).
         produced = {c.check for c in outcomes}
-        for name in [*BASE_CHECKS, *MEDIUM_CHECKS]:
+        for name in [*BASE_CHECKS, *MEDIUM_CHECKS, *HIGH_CHECKS]:
             if name in required and name not in produced:
-                version = (load_medium_config() if name in MEDIUM_CHECKS else load_config()).version
+                version = (load_medium_config() if name in MEDIUM_CHECKS
+                           else load_high_config() if name in HIGH_CHECKS else load_config()).version
                 outcomes.append(CheckOutcome(name, "unavailable",
                                              "The check is turned off in the configuration.", version))
         failed = []
