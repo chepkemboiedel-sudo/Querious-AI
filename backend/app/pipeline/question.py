@@ -1,7 +1,7 @@
-"""One question, one attempt: clarify -> plan -> validate -> compile -> execute -> summary.
+"""One question: clarify -> (plan -> validate -> compile -> execute -> check) x <=3 -> summary.
 
-TMP-14 (Issue #23) and TMP-16 (Issue #26). RC-03, RC-06, RC-09, RC-11, RC-20, US-03, US-04;
-H3, H5, H7, H10; AR-2, AR-7, AR-12.
+TMP-14 (Issue #23), TMP-16 (Issue #26) and TMP-19 (Issue #10). RC-03, RC-04, RC-06, RC-09,
+RC-11, RC-20, RC-22, US-03, US-04, US-06; H3, H4, H5, H6, H7, H10; AR-2, AR-3, AR-5, AR-7, AR-12.
 
 This is the only path from the API to the pipeline. It reports its current stage through
 ``on_stage`` (understanding, planning, checking, running), and writes an audit event for
@@ -25,9 +25,26 @@ plan, no query. :func:`continue_question` takes the user's choice, revalidates i
 dataset and semantic layer active then, records it, and only then plans with that meaning.
 "None of these, rephrase" (no choice) runs nothing.
 
-There is one attempt and no retry (the correction loop is TMP-19). Nothing waits for the
-user between validation and execution. A failed run returns the reason and the stages that
-were tried, and no number (H5).
+**Bounded self-correction (H6, RC-04, DD-05; TMP-19).** A run makes at most
+:data:`MAX_ATTEMPTS` (3) planning attempts. Only three concrete signals start another attempt,
+and the next prompt carries that specific error (``previous_error``):
+
+- the drafted plan is not a valid plan (IR schema issues) or the validator rejects it;
+- the database refuses or stops the query (a :class:`QueryError`, timeouts included); the
+  error goes to the model with its literal values removed (H4, POLICY D-1), and the full error
+  stays in the local audit log;
+- a result check ``failed`` (TMP-18).
+
+Nothing else retries: not an empty result (a warning, POLICY P-8), not an ``unavailable``
+check, not a provider failure, and not a compile error (deterministic code refusing a checked
+plan). The model is never asked to judge its own answer. Every attempt writes its own
+``plan_attempt``, ``compiled_query``, ``execution``, ``check_result`` and ``error`` events under
+its attempt number, and every corrected plan goes through the validator again. A failed
+attempt's result is never shown: an answer is built only from the attempt that passed. After
+the third failure the run fails with the last reason, the attempts made, and no number (H5).
+``on_attempt`` reports the current attempt number, for "Attempt n of 3".
+
+Nothing waits for the user between validation and execution.
 """
 
 from __future__ import annotations
@@ -54,6 +71,7 @@ from app.pipeline.checks import CheckOutcome, run_base_checks
 from app.pipeline.compiler import CompileError, CompiledQuery, compile_plan
 from app.pipeline.executor import NoActiveDatasetError, QueryError, QueryResult, run_select
 from app.pipeline.explain import explain_plan, summarize
+from app.pipeline.ir import PlanSchemaError
 from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
 from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_plan
@@ -61,12 +79,14 @@ from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_
 Stage = Literal["understanding", "planning", "checking", "running"]
 STAGES: tuple[Stage, ...] = ("understanding", "planning", "checking", "running")
 
-__all__ = ["Answer", "Clarification", "Failure", "Outcome", "ProviderFactory", "REASONS",
-           "RESULT_CHECKS", "STAGES", "Stage", "continue_question", "default_provider", "run_question"]
+__all__ = ["Answer", "Clarification", "Failure", "MAX_ATTEMPTS", "Outcome", "ProviderFactory",
+           "REASONS", "RESULT_CHECKS", "STAGES", "Stage", "continue_question", "default_provider",
+           "run_question"]
 
 ProviderFactory = Callable[[], LLMProvider]
 
-ATTEMPT = 1  # one attempt only; the retry loop is TMP-19
+#: At most three planning attempts per question (H6, RC-04). Never a fourth.
+MAX_ATTEMPTS = 3
 
 # Fixed, plain-English failure reasons. They hold no values from the data or the error, so a
 # failed response never carries a number (H5). The full error is in the audit log.
@@ -119,6 +139,7 @@ class Failure:
     message: str
     stage: Stage
     tried: tuple[Stage, ...]
+    attempts: int = 0  # planning attempts made (0 if it stopped before planning)
 
 
 @dataclass(frozen=True)
@@ -142,19 +163,32 @@ class Outcome:
     failure: Failure | None = None
     clarification: Clarification | None = None
     stages: list[Stage] = field(default_factory=list)
+    attempts: int = 0  # planning attempts made
+
+
+@dataclass(frozen=True)
+class _Retry:
+    """An attempt failed on a concrete signal (H6). ``feedback`` goes to the next prompt."""
+
+    stage: Stage
+    reason: str
+    feedback: PlanValidationError | PlanSchemaError | str
 
 
 class _Run:
     """The shared steps of one run: stage reporting, failures and the plan-to-answer path."""
 
     def __init__(self, question_id: str, audit: AuditStore | None,
-                 on_stage: Callable[[Stage], None] | None, today: dt.date | None):
+                 on_stage: Callable[[Stage], None] | None, today: dt.date | None,
+                 on_attempt: Callable[[int], None] | None = None):
         self.question_id = question_id
         self.audit = audit or AuditStore()
         self.on_stage = on_stage
+        self.on_attempt = on_attempt
         self.today = today or dt.date.today()
         self.outcome = Outcome(question_id)
         self.chosen_meaning: dict[str, str | None] | None = None
+        self.attempt = 1  # the attempt events are written under
 
     def stage(self, name: Stage) -> None:
         self.outcome.stages.append(name)
@@ -163,11 +197,16 @@ class _Run:
 
     def fail(self, name: Stage, reason: str, error: str | None) -> Outcome:
         """Stop with ``reason``. ``error`` is audited; ``None`` means nothing went wrong to record."""
-        if error is not None:
-            self.audit.append(ErrorEvent(question_id=self.question_id, attempt=ATTEMPT, stage=name,
-                                         message=error or reason))
-        self.outcome.failure = Failure(reason, REASONS[reason], name, tuple(self.outcome.stages))
+        self.record_error(name, reason, error)
+        self.outcome.failure = Failure(reason, REASONS[reason], name, tuple(self.outcome.stages),
+                                       self.outcome.attempts)
         return self.outcome
+
+    def record_error(self, name: Stage, reason: str, error: str | None) -> None:
+        """Audit the full error under the current attempt (H10). It stays local (POLICY D-1)."""
+        if error is not None:
+            self.audit.append(ErrorEvent(question_id=self.question_id, attempt=self.attempt, stage=name,
+                                         message=error or reason))
 
     def provider(self, name: Stage, provider: LLMProvider | Callable[[], LLMProvider]) -> LLMProvider | Outcome:
         try:
@@ -177,36 +216,60 @@ class _Run:
 
     def plan_and_run(self, question: str, summary: Any, semantic: Any, model: LLMProvider,
                      interpretation: dict[str, Any] | None) -> Outcome:
-        question_id, audit, fail = self.question_id, self.audit, self.fail
+        """Plan, check and run, correcting on concrete signals, at most ``MAX_ATTEMPTS`` times."""
+        feedback: PlanValidationError | PlanSchemaError | str | None = None
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            self.attempt = self.outcome.attempts = attempt
+            if self.on_attempt is not None:
+                self.on_attempt(attempt)
+            result = self._attempt(question, summary, semantic, model, interpretation, feedback)
+            if isinstance(result, Outcome):
+                return result
+            if attempt == MAX_ATTEMPTS:  # the third failure: honest failure, no number (H5, H6)
+                return self.fail(result.stage, result.reason, None)
+            feedback = result.feedback
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _signal(self, name: Stage, reason: str, error: str,
+                feedback: PlanValidationError | PlanSchemaError | str) -> _Retry:
+        """An attempt failed on a concrete signal: audit the full error and ask for a retry."""
+        self.record_error(name, reason, error)
+        return _Retry(name, reason, feedback)
+
+    def _attempt(self, question: str, summary: Any, semantic: Any, model: LLMProvider,
+                 interpretation: dict[str, Any] | None,
+                 feedback: PlanValidationError | PlanSchemaError | str | None) -> Outcome | _Retry:
+        question_id, audit, fail, attempt = self.question_id, self.audit, self.fail, self.attempt
 
         # --- planning -------------------------------------------------------------------
         self.stage("planning")
         try:
-            drafted = plan_query(question, summary.tables, semantic, model, interpretation=interpretation)
+            drafted = plan_query(question, summary.tables, semantic, model,
+                                 previous_error=feedback, interpretation=interpretation)
         except PlannerOutputError as exc:
-            audit.append(PlanAttemptEvent(question_id=question_id, attempt=ATTEMPT, plan=None,
+            audit.append(PlanAttemptEvent(question_id=question_id, attempt=attempt, plan=None,
                                           model=exc.model, prompt_version=exc.prompt_version))
-            return fail("planning", "plan_invalid", str(exc))
+            return self._signal("planning", "plan_invalid", str(exc), exc)
         except ProviderError as exc:
-            audit.append(PlanAttemptEvent(question_id=question_id, attempt=ATTEMPT, plan=None,
+            audit.append(PlanAttemptEvent(question_id=question_id, attempt=attempt, plan=None,
                                           model=model.model_name))
             return fail("planning", "provider", f"{exc.kind}: {exc}")
-        audit.append(PlanAttemptEvent(question_id=question_id, attempt=ATTEMPT,
+        audit.append(PlanAttemptEvent(question_id=question_id, attempt=attempt,
                                       plan=drafted.plan.model_dump(mode="json"),
                                       model=drafted.model, prompt_version=drafted.prompt_version))
 
-        # --- checking -------------------------------------------------------------------
+        # --- checking: every plan, corrected or not, is validated again ---------------------
         self.stage("checking")
         try:
             validated: ValidatedPlan = validate_plan(drafted.plan, summary.tables, semantic)
         except PlanValidationError as exc:
-            return fail("checking", "plan_rejected", str(exc))
+            return self._signal("checking", "plan_rejected", str(exc), exc)
         try:
             compiled = compile_plan(validated, semantic, today=self.today)
         except (CompileError, UnsafeSQLError) as exc:
             return fail("checking", "compile", str(exc))
         audit.append(CompiledQueryEvent(
-            question_id=question_id, attempt=ATTEMPT, sql=compiled.sql,
+            question_id=question_id, attempt=attempt, sql=compiled.sql,
             plan=compiled.plan.model_dump(mode="json"), today=compiled.today.isoformat(),
             resolved_dates=[{"source": d.source, "last": d.last, "unit": d.unit,
                              "start": d.start.isoformat(), "end": d.end.isoformat()}
@@ -218,9 +281,12 @@ class _Run:
         self.stage("running")
         try:
             result = run_select(compiled.sql)
-        except (QueryError, UnsafeSQLError, NoActiveDatasetError) as exc:
+        except QueryError as exc:
+            # The full error is audited; the model gets it with literal values removed (H4).
+            return self._signal("running", "query", str(exc), str(exc))
+        except (UnsafeSQLError, NoActiveDatasetError) as exc:
             return fail("running", "query", str(exc))
-        audit.append(ExecutionEvent(question_id=question_id, attempt=ATTEMPT,
+        audit.append(ExecutionEvent(question_id=question_id, attempt=attempt,
                                     columns=list(result.columns), row_count=result.row_count,
                                     truncated=result.truncated, elapsed_ms=result.elapsed_ms))
         # The configuration was validated at startup (app.main); each check's own errors are
@@ -229,13 +295,17 @@ class _Run:
         failed = []
         for checked in outcomes:
             audit.append(CheckResultEvent(
-                question_id=question_id, attempt=ATTEMPT, check=checked.check,
+                question_id=question_id, attempt=attempt, check=checked.check,
                 passed=checked.outcome in ("passed", "warning"), detail=checked.detail,
                 outcome=checked.outcome, config_version=checked.config_version))
             if checked.blocks_release:
-                failed.append(checked.check)
+                failed.append(checked)
         if failed:
-            return fail("running", "checks", "Failed result checks: " + ", ".join(failed))
+            # Only a "failed" outcome is a signal; warnings (an empty result) and unavailable
+            # checks are not (POLICY P-8). Details hold names and limits only, never row values.
+            message = "Failed result checks: " + "; ".join(
+                f"{c.check}: {c.detail}" if c.detail else c.check for c in failed)
+            return self._signal("running", "checks", message, message)
 
         explanation = explain_plan(validated, compiled)
         text = summarize(validated, compiled, result)
@@ -264,13 +334,14 @@ def run_question(
     audit: AuditStore | None = None,
     on_stage: Callable[[Stage], None] | None = None,
     today: dt.date | None = None,
+    on_attempt: Callable[[int], None] | None = None,
 ) -> Outcome:
-    """Run ``question`` once. ``provider`` may be a factory, so a missing key is audited too.
+    """Run ``question``. ``provider`` may be a factory, so a missing key is audited too.
 
     If the question has more than one meaning, the outcome holds the alternatives in
     ``clarification`` and nothing has run; call :func:`continue_question` with the choice.
     """
-    run = _Run(question_id, audit, on_stage, today)
+    run = _Run(question_id, audit, on_stage, today, on_attempt)
 
     # --- understanding ------------------------------------------------------------------
     # The ambiguity check (TMP-16). PASS-THROUGH until TMP-20 (capability gate / honest
@@ -316,6 +387,7 @@ def continue_question(
     audit: AuditStore | None = None,
     on_stage: Callable[[Stage], None] | None = None,
     today: dt.date | None = None,
+    on_attempt: Callable[[int], None] | None = None,
 ) -> Outcome:
     """Go on with the meaning the user chose, after revalidating it (RC-20).
 
@@ -325,7 +397,7 @@ def continue_question(
     alternative = clarification.find(choice) if choice is not None else None
     if choice is not None and alternative is None:
         raise ValueError("That choice was not one of the alternatives offered.")
-    run = _Run(question_id, audit, on_stage, today)
+    run = _Run(question_id, audit, on_stage, today, on_attempt)
     run.stage("understanding")
     if alternative is None:
         run.audit.append(ClarificationChoiceEvent(question_id=question_id, choice=None))
