@@ -115,7 +115,8 @@ def test_stage_endpoint_reports_the_current_stage(client, sample, use_mock, monk
     question_id = ask(client)
     assert reached.wait(10)
     working = client.get(f"/questions/{question_id}").json()
-    assert working == {"question_id": question_id, "state": "working", "stage": "running"}
+    assert working == {"question_id": question_id, "state": "working", "stage": "running",
+                       "attempt": 1, "max_attempts": 3}
     release.set()
     assert wait(client, question_id)["state"] == "done"
 
@@ -153,11 +154,13 @@ def test_every_plan_is_stored_so_the_result_can_be_reproduced(sample) -> None:
 
 
 def test_failures_are_audited_with_their_stage(sample, execution_spy) -> None:
-    run_question("q-bad", "Which cities?", MockProvider([CLEAR, MALFORMED]))
+    # Three malformed plans: each attempt is audited, then the run stops (TMP-19, H6).
+    run_question("q-bad", "Which cities?", MockProvider([CLEAR, MALFORMED, MALFORMED, MALFORMED]))
     stored = [s.event for s in AuditStore().read("q-bad")]
-    assert [e.event_type for e in stored] == ["question", "clarification", "plan_attempt", "error"]
+    assert [e.event_type for e in stored] == ["question", "clarification"] + ["plan_attempt", "error"] * 3
     assert stored[2].plan is None and stored[2].model == "mock"
     assert stored[3].stage == "planning"
+    assert [e.attempt for e in stored[2:]] == [1, 1, 2, 2, 3, 3]
     execution_spy.assert_nothing_ran()
 
 
@@ -185,8 +188,9 @@ def test_database_error_is_audited_under_running(sample, monkeypatch) -> None:
         raise QueryDatabaseError("BinderException", "column 42 not found")
 
     monkeypatch.setattr(question, "run_select", broken)
-    outcome = run_question("q-db", "Which cities?", MockProvider([CLEAR, PLAN]))
+    outcome = run_question("q-db", "Which cities?", MockProvider([CLEAR, PLAN, PLAN, PLAN]))
     assert outcome.failure.stage == "running" and outcome.failure.reason == "query"
+    assert outcome.failure.attempts == 3
     assert event_types("q-db")[-1] == "error"
 
 
@@ -208,7 +212,7 @@ def test_result_checks_run_and_report_under_the_running_stage(sample, monkeypatc
 def test_a_failed_result_check_returns_no_number(sample, monkeypatch) -> None:
     monkeypatch.setattr(question, "RESULT_CHECKS",
                         lambda v, c, r: [CheckOutcome("always_fails", "failed", None, "test-v1")])
-    outcome = run_question("q-fail-check", "Which cities?", MockProvider([CLEAR, PLAN]))
+    outcome = run_question("q-fail-check", "Which cities?", MockProvider([CLEAR, PLAN, PLAN, PLAN]))
     assert outcome.answer is None and outcome.failure.reason == "checks"
     assert outcome.failure.stage == "running"
 
@@ -216,7 +220,8 @@ def test_a_failed_result_check_returns_no_number(sample, monkeypatch) -> None:
 # --- H5: no number without an executed result --------------------------------------------
 
 def test_required_h5_failed_run_response_has_no_number(client, sample, use_mock) -> None:
-    use_mock.add_response(MALFORMED)
+    for _ in range(3):  # every attempt fails (TMP-19)
+        use_mock.add_response(MALFORMED)
     body = wait(client, ask(client))
     assert body["state"] == "failed" and "answer" not in body
     assert body["failure"]["message"] == REASONS["plan_invalid"]
@@ -349,3 +354,36 @@ def test_only_the_planner_imports_llm_in_the_pipeline_so_far() -> None:
     pipeline = Path(question.__file__).resolve().parent
     users = {p.name for p in pipeline.glob("*.py") if any(m.startswith("app.llm") for m in _imports(p))}
     assert users <= {"planner.py", "ambiguity.py"}
+
+
+# --- "Attempt n of 3" (TMP-19, Issue #10) -------------------------------------------------
+
+def test_status_reports_the_current_attempt_for_attempt_n_of_3(client, sample, use_mock, monkeypatch) -> None:
+    use_mock.add_response(MALFORMED)
+    use_mock.add_response(PLAN)
+    release, reached = threading.Event(), threading.Event()
+    real = question.run_select
+
+    def held(sql, **kwargs):
+        reached.set()
+        assert release.wait(10)
+        return real(sql, **kwargs)
+
+    monkeypatch.setattr(question, "run_select", held)
+    question_id = ask(client)
+    assert reached.wait(10)
+    working = client.get(f"/questions/{question_id}").json()
+    assert (working["stage"], working["attempt"], working["max_attempts"]) == ("running", 2, 3)
+    release.set()
+    assert wait(client, question_id)["state"] == "done"
+
+
+def test_after_the_third_failure_the_question_fails_with_no_number(client, sample, use_mock) -> None:
+    for _ in range(3):
+        use_mock.add_response(MALFORMED)
+    use_mock.add_response(PLAN)  # never asked for: no fourth attempt
+    body = wait(client, ask(client))
+    assert body["state"] == "failed" and "answer" not in body
+    assert (body["attempt"], body["max_attempts"]) == (3, 3)
+    assert not DIGIT.search(json.dumps(body["failure"]))
+    assert len(use_mock.calls) == 4  # the ambiguity check and three plans

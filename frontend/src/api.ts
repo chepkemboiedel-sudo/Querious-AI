@@ -137,9 +137,17 @@ export interface Failure {
 }
 
 export type QuestionStatus =
-  | { question_id: string; state: "working"; stage: Stage }
+  // attempt / max_attempts: the planning attempt, for "Attempt n of 3" (TMP-19); null before planning.
+  | { question_id: string; state: "working"; stage: Stage; attempt?: number | null; max_attempts?: number }
   | { question_id: string; state: "done"; stage: Stage; answer: Answer }
-  | { question_id: string; state: "failed"; stage: Stage | null; failure: Failure }
+  | {
+      question_id: string;
+      state: "failed";
+      stage: Stage | null;
+      attempt?: number | null;
+      max_attempts?: number;
+      failure: Failure;
+    }
   // The question has more than one meaning; nothing has run yet (H7, P-2).
   | { question_id: string; state: "clarify"; stage: Stage; alternatives: Alternative[] };
 

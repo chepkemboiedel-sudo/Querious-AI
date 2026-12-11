@@ -338,13 +338,13 @@ def test_row_multiplication_message_holds_no_counts(sample) -> None:
 # --- in the pipeline: a failed check releases no number; outcomes are audited (H5, H10) -------
 
 def test_a_failed_check_stops_the_answer_and_is_audited(sample) -> None:
-    mock = MockProvider([CLEAR, COUNT_CUSTOMERS_VIA_ORDERS])
+    mock = MockProvider([CLEAR] + [COUNT_CUSTOMERS_VIA_ORDERS] * 3)
     outcome = run_question("q-fanout", "How many customers per segment?", mock, today=TODAY)
     assert outcome.answer is None and outcome.failure.reason == "checks"
     assert outcome.failure.message == REASONS["checks"] and not re.search(r"\d", outcome.failure.message)
-    assert len(mock.calls) == 2  # no retry here (TMP-19)
+    assert len(mock.calls) == 4  # a failed check is a correction signal: 3 attempts (TMP-19)
     events = [s.event for s in AuditStore().read("q-fanout") if s.event.event_type == "check_result"]
-    assert [(e.check, e.outcome, e.passed) for e in events] == [
+    assert [(e.check, e.outcome, e.passed) for e in events if e.attempt == 1] == [
         ("empty_result", "passed", True), ("impossible_percentage", "passed", True),
         ("row_multiplication", "failed", False)]
     assert {e.config_version for e in events} == {CONFIG.version}
@@ -380,9 +380,10 @@ def test_a_failed_outcome_is_kept_when_another_check_raises(sample, monkeypatch)
 
     monkeypatch.setitem(base.BASE_CHECKS, "empty_result", broken)
     outcome = run_question("q-keep", "Customers per segment?",
-                           MockProvider([CLEAR, COUNT_CUSTOMERS_VIA_ORDERS]), today=TODAY)
+                           MockProvider([CLEAR] + [COUNT_CUSTOMERS_VIA_ORDERS] * 3), today=TODAY)
     assert outcome.answer is None and outcome.failure.reason == "checks"
-    events = [s.event for s in AuditStore().read("q-keep") if s.event.event_type == "check_result"]
+    events = [s.event for s in AuditStore().read("q-keep")
+              if s.event.event_type == "check_result" and s.event.attempt == 1]
     assert [(e.check, e.outcome) for e in events] == [
         ("empty_result", "unavailable"), ("impossible_percentage", "passed"), ("row_multiplication", "failed")]
 
