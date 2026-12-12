@@ -58,12 +58,30 @@ Version 7 (ADR 0006, Issue #34) adds one type, for the trust policy (RC-17, US-0
   reasons, what blocked it (if anything), the signals it was computed from, and the trust-policy
   version. No percentage or score.
 
+Version 8 (ADR 0007, Issue #37) completes the RC-09 record, with new fields that have defaults
+and five new types:
+
+- ``question.semantic_version``, ``question.semantic_format_version`` and ``question.ir_version``:
+  the semantic-layer and plan-schema versions the question was asked against;
+- ``capability``: the plan validator and capability gate's result for one attempt (supported,
+  or the issues that stopped it);
+- ``attempt_outcome``: how one attempt ended, for the correction replay (RC-22): ``not_executed``,
+  ``executed_failed_checks`` or ``answer_released``;
+- ``answer``: the released answer as the user saw it (the result summary): its templated text,
+  and the result's columns and rows. This is the only event that holds result values. They stay
+  in the local file and are never sent to the model (H4, POLICY D-1). Reopening an answer reads
+  it from here and never reruns the query (POLICY P-7);
+- ``outcome``: how the question ended (answered, empty, clarify or failed), with the failure
+  reason and message, for history;
+- ``feedback``: the user's rating, ``correct`` or ``incorrect`` (US-09, POLICY P-7). A new rating is
+  a new event; the latest one counts.
+
 Older rows read back with the new fields at their defaults.
 
 **Extending.** A new event type is a new model added to :data:`AuditEvent`; a new field on
 an existing type must have a default. Old rows keep their ``schema_version`` and stay
 readable. A row whose type this code does not know, or that was written by a newer schema
-version, is read back as :class:`UnknownEvent` with its data kept, never dropped or rejected. Not every RC-09 field is here yet (TMP-28).
+version, is read back as :class:`UnknownEvent` with its data kept, never dropped or rejected.
 
 **Append-only.** :class:`AuditStore` has only :meth:`~AuditStore.append` and the read
 methods. The SQLite table also has triggers that abort any ``UPDATE`` or ``DELETE``.
@@ -87,7 +105,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
-EVENT_SCHEMA_VERSION = 7
+EVENT_SCHEMA_VERSION = 8
 
 # Same folder as the dataset (app.pipeline.storage). Read here directly because the audit
 # package does not import the pipeline (ARCHITECTURE Section 4).
@@ -117,6 +135,9 @@ class QuestionEvent(_EventBase):
     event_type: Literal["question"] = "question"
     question: Text
     dataset_fingerprint: str | None = None  # v2
+    semantic_version: str | None = None         # v8: the active semantic-layer section's version
+    semantic_format_version: int | None = None  # v8: the semantic_layer.yaml format version
+    ir_version: int | None = None               # v8: the query-plan schema version
 
 
 class PlanAttemptEvent(_EventBase):
@@ -267,9 +288,92 @@ class TrustAssessmentEvent(_EventBase):
     policy_version: Text
 
 
+class CapabilityEvent(_EventBase):
+    """v8: the validator and capability gate's result for one attempt's plan (RC-20, US-07; ADR 0007).
+
+    ``supported`` is true when the plan passed. Otherwise ``issues`` lists why (``field``, ``code``,
+    ``item``, ``problem``): names from the plan and fixed text, never row values (H4).
+    """
+
+    event_type: Literal["capability"] = "capability"
+    supported: bool
+    issues: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AttemptOutcomeEvent(_EventBase):
+    """v8: how one planning attempt ended, for the correction replay (RC-22, US-06; ADR 0007).
+
+    ``label`` is ``not_executed`` (it stopped before its query reached the data),
+    ``executed_failed_checks`` (its query ran, but the database refused it or a check stopped it)
+    or ``answer_released``. ``reason`` is the fixed reason code (``answered`` when released).
+    """
+
+    event_type: Literal["attempt_outcome"] = "attempt_outcome"
+    stage: Text
+    reason: Text
+    ran_query: bool
+    label: Literal["not_executed", "executed_failed_checks", "answer_released"]
+
+
+class AnswerEvent(_EventBase):
+    """v8: the released answer as shown, the RC-09 result summary (US-08; ADR 0007).
+
+    The templated text (``headline``, ``summary``, ``message``, ``how_i_read``, ``plan_steps``,
+    ``terms``, ``chosen_meaning``) and the result (``columns``, ``rows``, ``row_count``,
+    ``truncated``). This is the only event with result values: they stay in the local audit file
+    and never go to the model (H4, POLICY D-1). Reopening reads them here, with no rerun (P-7).
+    """
+
+    event_type: Literal["answer"] = "answer"
+    status: Literal["answered", "empty"]
+    headline: str | None = None
+    summary: str | None = None
+    message: str | None = None
+    how_i_read: list[str] = Field(default_factory=list)
+    plan_steps: list[str] = Field(default_factory=list)
+    terms: list[dict[str, Any]] = Field(default_factory=list)
+    chosen_meaning: dict[str, Any] | None = None
+    columns: list[str] = Field(default_factory=list)
+    rows: list[list[Any]] = Field(default_factory=list)
+    row_count: int = Field(ge=0)
+    truncated: bool
+
+
+class OutcomeEvent(_EventBase):
+    """v8: how the question ended, for history (US-08; ADR 0007).
+
+    ``state`` is ``answered``, ``empty``, ``clarify`` (waiting for the user's choice) or
+    ``failed``; a failure adds its ``reason`` code, ``stage``, fixed ``message`` and ``rephrasing``.
+    A clarified question has one ``outcome`` for the question and one after the choice; the
+    latest one counts. Fixed text only, never a number from the data (H5).
+    """
+
+    event_type: Literal["outcome"] = "outcome"
+    state: Literal["answered", "empty", "clarify", "failed"]
+    reason: str | None = None
+    stage: str | None = None
+    message: str | None = None
+    rephrasing: str | None = None
+    tried: list[str] = Field(default_factory=list)
+    attempts: int = Field(default=0, ge=0)
+    queries_run: int = Field(default=0, ge=0)
+
+
+class FeedbackEvent(_EventBase):
+    """v8: the user's rating of an answer: "Correct" or "Flag an issue" (US-09, POLICY P-7; ADR 0007).
+
+    Stored as ``correct`` or ``incorrect``. A new rating is a new event; the latest one counts.
+    It never changes the answer, its evidence or its verification support.
+    """
+
+    event_type: Literal["feedback"] = "feedback"
+    rating: Literal["correct", "incorrect"]
+
+
 Event = Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent, CompiledQueryEvent,
               ExecutionEvent, ClarificationEvent, ClarificationChoiceEvent, RiskClassificationEvent,
-              ProvenanceEvent, TrustAssessmentEvent]
+              ProvenanceEvent, TrustAssessmentEvent, CapabilityEvent, AttemptOutcomeEvent, AnswerEvent,
+              OutcomeEvent, FeedbackEvent]
 
 AuditEvent = Annotated[
     Event,
@@ -278,7 +382,8 @@ AuditEvent = Annotated[
 _EVENT_ADAPTER: TypeAdapter[Any] = TypeAdapter(AuditEvent)
 KNOWN_EVENT_TYPES = frozenset({"question", "plan_attempt", "error", "check_result", "compiled_query",
                                "execution", "clarification", "clarification_choice",
-                               "risk_classification", "provenance", "trust_assessment"})
+                               "risk_classification", "provenance", "trust_assessment", "capability",
+                               "attempt_outcome", "answer", "outcome", "feedback"})
 
 
 class UnknownEvent(BaseModel):

@@ -19,7 +19,11 @@ every step, including failures (H10):
 - ``compiled_query`` with the SQL, the resolved plan and the dates it used;
 - ``execution`` with the result's metadata (never row values);
 - ``check_result`` for each result check, run under the *running* stage;
-- ``error`` with the stage and message whenever a step fails.
+- ``error`` with the stage and message whenever a step fails;
+- (v8, #37) ``capability`` with the validator's result, ``attempt_outcome`` with how each attempt
+  ended (for the replay), ``answer`` with the released answer as shown (the only event with
+  result values; local only, never sent to the model), and ``outcome`` with how the question
+  ended. The ``question`` event also records the semantic-layer and plan-schema versions.
 
 **Early rejection (RC-20, US-07, POLICY P-4, D-5; TMP-20).** First in the understanding
 stage, before the model is called, fixed rules (:mod:`app.pipeline.rejection`) refuse data
@@ -71,18 +75,23 @@ Nothing waits for the user between validation and execution.
 from __future__ import annotations
 
 import datetime as dt
+import decimal
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from app.audit.events import (
+    AnswerEvent,
+    AttemptOutcomeEvent,
     AuditStore,
+    CapabilityEvent,
     CheckResultEvent,
     ClarificationChoiceEvent,
     ClarificationEvent,
     CompiledQueryEvent,
     ErrorEvent,
     ExecutionEvent,
+    OutcomeEvent,
     PlanAttemptEvent,
     ProvenanceEvent,
     QuestionEvent,
@@ -106,7 +115,7 @@ from app.pipeline.checks.base import BASE_CHECKS
 from app.pipeline.compiler import CompileError, CompiledQuery, compile_plan
 from app.pipeline.executor import NoActiveDatasetError, QueryError, QueryResult, run_select
 from app.pipeline.explain import explain_plan, summarize
-from app.pipeline.ir import PlanSchemaError
+from app.pipeline.ir import IR_VERSION, PlanSchemaError
 from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
 from app.pipeline.rejection import MISSING_DATA_CODES, reject_early, suggest
 from app.pipeline.provenance import build_provenance
@@ -116,6 +125,7 @@ from app.pipeline.trust import STAGE_CHECKS, CheckSignal, TrustSignals
 from app.pipeline.trust import assess as assess_trust
 from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_plan
+from app.semantic.schema import FORMAT_VERSION as SEMANTIC_FORMAT_VERSION
 
 Stage = Literal["understanding", "planning", "checking", "running"]
 STAGES: tuple[Stage, ...] = ("understanding", "planning", "checking", "running")
@@ -361,12 +371,12 @@ class _Run:
             result = self._attempt(question, summary, semantic, model, interpretation, feedback)
             if isinstance(result, Outcome):
                 ended = result.failure
-                self.outcome.attempt_log.append(AttemptRecord(
+                self._log_attempt(AttemptRecord(
                     attempt, ended.stage if ended else "running", ended.reason if ended else "answered",
                     ran_query=ended is None or self._ran_query))
                 return result
-            self.outcome.attempt_log.append(AttemptRecord(attempt, result.stage, result.reason,
-                                                          ran_query=result.stage == "running"))
+            self._log_attempt(AttemptRecord(attempt, result.stage, result.reason,
+                                            ran_query=result.stage == "running"))
             failed.append(result)
             if attempt == MAX_ATTEMPTS:  # the third failure: honest failure, no number (H5, H6)
                 if _missing_data(failed):
@@ -377,6 +387,15 @@ class _Run:
                 return self.fail(result.stage, result.reason, None)
             feedback = result.feedback
         raise AssertionError("unreachable")  # pragma: no cover
+
+    def _log_attempt(self, record: AttemptRecord) -> None:
+        """Keep how the attempt ended, and audit it for the correction replay (RC-22, #37)."""
+        self.outcome.attempt_log.append(record)
+        label = ("answer_released" if record.reason == "answered"
+                 else "executed_failed_checks" if record.ran_query else "not_executed")
+        self.audit.append(AttemptOutcomeEvent(question_id=self.question_id, attempt=record.attempt,
+                                              stage=record.stage, reason=record.reason,
+                                              ran_query=record.ran_query, label=label))
 
     def _signal(self, name: Stage, reason: str, error: str,
                 feedback: PlanValidationError | PlanSchemaError | str) -> _Retry:
@@ -412,7 +431,10 @@ class _Run:
         try:
             validated: ValidatedPlan = validate_plan(drafted.plan, summary.tables, semantic)
         except PlanValidationError as exc:
+            audit.append(CapabilityEvent(question_id=question_id, attempt=attempt, supported=False,
+                                         issues=[issue.model_dump(mode="json") for issue in exc.issues]))
             return self._signal("checking", "plan_rejected", str(exc), exc)
+        audit.append(CapabilityEvent(question_id=question_id, attempt=attempt, supported=True))
         # The RC-18 risk class, by fixed rules (no model). A question whose meaning the user chose
         # on the Clarify screen required semantic clarification, so it is High.
         risk = classify(validated, clarified=interpretation is not None, tables=summary.tables)
@@ -535,7 +557,41 @@ class _Run:
             truncated=result.truncated,
             chosen_meaning=self.chosen_meaning,
         )
+        answer = self.outcome.answer
+        # The result summary (RC-09, #37): the answer exactly as shown, so reopening it never
+        # reruns the query (P-7). Local only; never sent to the model (H4, D-1).
+        audit.append(AnswerEvent(
+            question_id=question_id, attempt=attempt, status=answer.status, headline=answer.headline,
+            summary=answer.summary, message=answer.message, how_i_read=list(answer.how_i_read),
+            plan_steps=list(answer.plan_steps), terms=list(answer.terms), chosen_meaning=answer.chosen_meaning,
+            columns=list(answer.columns), rows=[[_json_value(v) for v in row] for row in answer.rows],
+            row_count=answer.row_count, truncated=answer.truncated))
         return self.outcome
+
+
+def _json_value(value: Any) -> Any:
+    """A result value as JSON, the way the API sends it (decimals as numbers, dates as ISO text)."""
+    if isinstance(value, decimal.Decimal):
+        return float(value)
+    if isinstance(value, (dt.date, dt.datetime, dt.time)):
+        return value.isoformat()
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def _record_outcome(audit: AuditStore, outcome: Outcome) -> Outcome:
+    """Audit how the question ended, for history (RC-09, US-08; #37). Fixed text only (H5)."""
+    failure, answer = outcome.failure, outcome.answer
+    state = ("failed" if failure is not None else "clarify" if outcome.clarification is not None
+             else answer.status if answer is not None else "failed")
+    audit.append(OutcomeEvent(
+        question_id=outcome.question_id, state=state,
+        reason=failure.reason if failure else None, stage=failure.stage if failure else None,
+        message=failure.message if failure else None, rephrasing=failure.rephrasing if failure else None,
+        tried=list(failure.tried) if failure else [], attempts=outcome.attempts,
+        queries_run=outcome.queries_run))
+    return outcome
 
 
 def _missing_data(failed: list[_Retry]) -> bool:
@@ -565,6 +621,14 @@ def run_question(
     If the question has more than one meaning, the outcome holds the alternatives in
     ``clarification`` and nothing has run; call :func:`continue_question` with the choice.
     """
+    audit = audit or AuditStore()
+    return _record_outcome(audit, _run_question(question_id, question, provider, audit=audit,
+                                                on_stage=on_stage, today=today, on_attempt=on_attempt))
+
+
+def _run_question(question_id: str, question: str, provider: LLMProvider | Callable[[], LLMProvider], *,
+                  audit: AuditStore, on_stage: Callable[[Stage], None] | None, today: dt.date | None,
+                  on_attempt: Callable[[int], None] | None) -> Outcome:
     run = _Run(question_id, audit, on_stage, today, on_attempt)
 
     # --- understanding ------------------------------------------------------------------
@@ -572,15 +636,22 @@ def run_question(
     # failure) adds its early rejections here.
     run.stage("understanding")
     summary = loader.active_dataset()
-    run.audit.append(QuestionEvent(question_id=question_id, question=question,
-                                   dataset_fingerprint=summary.fingerprint if summary else None))
+    semantic, semantic_error = None, None
+    if summary is not None:  # read first, so the question is recorded with its versions (#37)
+        try:
+            semantic = loader.active_semantic_layer()
+        except loader.DatasetError as exc:
+            semantic_error = exc
+    run.audit.append(QuestionEvent(
+        question_id=question_id, question=question,
+        dataset_fingerprint=summary.fingerprint if summary else None,
+        semantic_version=semantic.version if semantic else None,
+        semantic_format_version=SEMANTIC_FORMAT_VERSION if semantic else None, ir_version=IR_VERSION))
     if summary is None:
         return run.fail("understanding", "no_dataset", "No active dataset.")
     run.tables = summary.tables
-    try:
-        semantic = loader.active_semantic_layer()
-    except loader.DatasetError as exc:
-        return run.fail("understanding", "semantic_layer", str(exc))
+    if semantic_error is not None:
+        return run.fail("understanding", "semantic_layer", str(semantic_error))
     # Early rejection by fixed rules, before the model is called (RC-20, P-4, D-5; H1).
     rejection = reject_early(question)
     if rejection is not None:
@@ -627,6 +698,16 @@ def continue_question(
     alternative = clarification.find(choice) if choice is not None else None
     if choice is not None and alternative is None:
         raise ValueError("That choice was not one of the alternatives offered.")
+    audit = audit or AuditStore()
+    return _record_outcome(audit, _continue_question(question_id, question, clarification, alternative,
+                                                     provider, audit=audit, on_stage=on_stage, today=today,
+                                                     on_attempt=on_attempt))
+
+
+def _continue_question(question_id: str, question: str, clarification: Clarification,
+                       alternative: Alternative | None, provider: LLMProvider | Callable[[], LLMProvider], *,
+                       audit: AuditStore, on_stage: Callable[[Stage], None] | None, today: dt.date | None,
+                       on_attempt: Callable[[int], None] | None) -> Outcome:
     run = _Run(question_id, audit, on_stage, today, on_attempt)
     run.stage("understanding")
     if alternative is None:
