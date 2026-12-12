@@ -578,6 +578,7 @@ class _Run:
             question_id=question_id, attempt=attempt, status=answer.status, headline=answer.headline,
             summary=answer.summary, message=answer.message, how_i_read=list(answer.how_i_read),
             plan_steps=list(answer.plan_steps), terms=list(answer.terms), chosen_meaning=answer.chosen_meaning,
+            follow_ups=list(answer.follow_ups),
             columns=list(answer.columns), rows=[[_json_value(v) for v in row] for row in answer.rows],
             row_count=answer.row_count, truncated=answer.truncated))
         return self.outcome

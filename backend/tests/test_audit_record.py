@@ -119,6 +119,7 @@ def assert_released_answer(events: list, outcome) -> None:
     assert answer.status == shown.status and answer.headline == shown.headline and answer.summary == shown.summary
     assert answer.how_i_read == list(shown.how_i_read) and answer.plan_steps == list(shown.plan_steps)
     assert answer.columns == list(shown.columns) and answer.row_count == shown.row_count
+    assert answer.follow_ups == list(shown.follow_ups)  # owner decision 4A: the follow-ups as shown
     assert answer.rows == [list(row) for row in json.loads(json.dumps(shown.rows, default=float))]
     [ended] = of(events, "outcome")[-1:]
     assert ended.state == shown.status and ended.reason is None and ended.attempts == outcome.attempts
@@ -135,6 +136,7 @@ def test_a_released_question_records_every_field(sample) -> None:
     assert clarification.ambiguous is False and clarification.model == "mock"
     assert_attempt_fields(events, 1, released=True)
     assert_released_answer(events, outcome)
+    assert of(events, "answer")[0].follow_ups  # this answer had follow-ups, and they were recorded
     assert of(events, "error") == [] and of(events, "feedback") == []
 
 

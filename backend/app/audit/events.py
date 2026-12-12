@@ -68,7 +68,7 @@ and five new types:
 - ``attempt_outcome``: how one attempt ended, for the correction replay (RC-22): ``not_executed``,
   ``executed_failed_checks`` or ``answer_released``;
 - ``answer``: the released answer as the user saw it (the result summary): its templated text,
-  and the result's columns and rows. This is the only event that holds result values. They stay
+  its follow-up questions, and the result's columns and rows. This is the only event that holds result values. They stay
   in the local file and are never sent to the model (H4, POLICY D-1). Reopening an answer reads
   it from here and never reruns the query (POLICY P-7);
 - ``outcome``: how the question ended (answered, empty, clarify or failed), with the failure
@@ -319,8 +319,8 @@ class AnswerEvent(_EventBase):
     """v8: the released answer as shown, the RC-09 result summary (US-08; ADR 0007).
 
     The templated text (``headline``, ``summary``, ``message``, ``how_i_read``, ``plan_steps``,
-    ``terms``, ``chosen_meaning``) and the result (``columns``, ``rows``, ``row_count``,
-    ``truncated``). This is the only event with result values: they stay in the local audit file
+    ``terms``, ``chosen_meaning``), the up to three ``follow_ups`` shown with it (``question``,
+    ``basis``; names only), and the result (``columns``, ``rows``, ``row_count``, ``truncated``). This is the only event with result values: they stay in the local audit file
     and never go to the model (H4, POLICY D-1). Reopening reads them here, with no rerun (P-7).
     """
 
@@ -333,6 +333,7 @@ class AnswerEvent(_EventBase):
     plan_steps: list[str] = Field(default_factory=list)
     terms: list[dict[str, Any]] = Field(default_factory=list)
     chosen_meaning: dict[str, Any] | None = None
+    follow_ups: list[dict[str, Any]] = Field(default_factory=list)
     columns: list[str] = Field(default_factory=list)
     rows: list[list[Any]] = Field(default_factory=list)
     row_count: int = Field(ge=0)
