@@ -1,4 +1,5 @@
 import type { AttemptRecord, QuestionStatus } from "../api";
+import { NotAvailableCard } from "./EvidenceCards";
 
 type Failed = Extract<QuestionStatus, { state: "failed" }>;
 
@@ -153,6 +154,9 @@ export default function FailureScreen({ question, status, onRephrase, onTryAgain
           ))}
         </div>
       )}
+
+      {/* Verification support is Not available: no answer was released (RC-17, Issue #6). */}
+      <NotAvailableCard questionId={status.question_id} />
 
       <section aria-labelledby="tried-title" className="card failure-details">
         <h2 id="tried-title" className="failure-subtitle">
