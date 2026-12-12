@@ -81,6 +81,7 @@ from app.audit.events import (
     ErrorEvent,
     ExecutionEvent,
     PlanAttemptEvent,
+    ProvenanceEvent,
     QuestionEvent,
     RiskClassificationEvent,
 )
@@ -104,6 +105,8 @@ from app.pipeline.explain import explain_plan, summarize
 from app.pipeline.ir import PlanSchemaError
 from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
 from app.pipeline.rejection import MISSING_DATA_CODES, reject_early, suggest
+from app.pipeline.provenance import build_provenance
+from app.pipeline.provenance import unbuildable as unbuildable_provenance
 from app.pipeline.risk import classify
 from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_plan
@@ -150,6 +153,8 @@ REASONS = {
     "query": "The query did not finish on your data, so there is no answer to show.",
     "checks": "The result did not pass its checks, so there is no answer to show.",
     "checks_unavailable": "A required check could not run, so there is no answer to show.",
+    "provenance_incomplete": "Querious could not record which data the answer used, so there is no "
+                             "answer to show.",
 }
 
 #: The same reasons, worded for a run in which at least one attempt ran a query, so they never
@@ -206,6 +211,9 @@ RESULT_CHECKS: ResultChecks = run_base_checks
 #: The Medium-risk checks (TMP-23a, Issue #32), run only when mandatory for the plan.
 MediumChecks = Callable[[ValidatedPlan, CompiledQuery, QueryResult, Any, list[str]], list[CheckOutcome]]
 MEDIUM_RESULT_CHECKS: MediumChecks = run_medium_checks
+
+#: The provenance builder (TMP-25, Issue #35), run for the attempt whose answer is released.
+PROVENANCE_BUILDER = build_provenance
 
 #: The High-risk checks (TMP-23b, Issue #33), run only when mandatory for the plan. They also get
 #: the meaning the user chose on the Clarify screen, if any.
@@ -462,6 +470,17 @@ class _Run:
             # A mandatory check could not run: honest failure, no retry, no number (#32, 5A).
             return fail("running", "checks_unavailable", "Mandatory checks could not run: " + "; ".join(
                 f"{c.check}: {c.detail}" if c.detail else c.check for c in missing))
+
+        # Provenance (RC-19, #35): which data the answer used, from the plan and execution
+        # metadata. Incomplete provenance stops the answer: honest failure, no retry, no number.
+        try:
+            provenance = PROVENANCE_BUILDER(validated, compiled, result, summary)
+        except Exception as exc:  # noqa: BLE001 - recorded as incomplete provenance, never dropped
+            provenance = unbuildable_provenance(result, summary, type(exc).__name__)
+        audit.append(ProvenanceEvent(question_id=question_id, attempt=attempt, **provenance.for_audit()))
+        if not provenance.complete:
+            return fail("running", "provenance_incomplete",
+                        "Provenance is incomplete: " + ", ".join(provenance.missing) + ".")
 
         explanation = explain_plan(validated, compiled)
         text = summarize(validated, compiled, result)

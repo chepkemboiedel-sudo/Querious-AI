@@ -274,7 +274,7 @@ def test_selection_is_recorded_revalidated_and_planned_with(sample, execution_sp
     outcome = continue_question("q-pick", QUESTION, first.clarification, 1, mock, today=TODAY)
     assert outcome.answer is not None and outcome.answer.status == "answered"
     assert event_types("q-pick") == ["question", "clarification", "clarification_choice", "plan_attempt",
-                                     "risk_classification", "compiled_query", "execution"] + ["check_result"] * 10  # 3 base + 4 Medium + 3 High
+                                     "risk_classification", "compiled_query", "execution"] + ["check_result"] * 10 + ["provenance"]  # 3 base + 4 Medium + 3 High; provenance (#35)
     choice = AuditStore().read("q-pick")[2].event
     assert choice.choice == 1 and choice.valid is True and choice.issues == []
     assert choice.interpretation == Interpretation.model_validate(BY_CITY).model_dump(mode="json")
