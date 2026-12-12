@@ -40,6 +40,7 @@ const CAPABILITY: Record<string, string> = {
   query: "Supported operation, but the query did not finish on your data.",
   checks: "Supported operation, but the result did not pass its checks.",
   checks_unavailable: "Supported operation, but a required check of the result could not run.",
+  provenance_incomplete: "Supported operation, but the data the answer used could not be recorded.",
 };
 const SERVICE_CAPABILITY = "Not reached: the AI service did not answer.";
 const DEFAULT_CAPABILITY = "Not reached.";
@@ -73,6 +74,7 @@ const ATTEMPT_REASON: Record<string, string> = {
   query: "The query did not finish on your data.",
   checks: "The query ran, but its result did not pass the checks.",
   checks_unavailable: "The query ran, but a required check of its result could not run.",
+  provenance_incomplete: "The query ran, but the data it used could not be recorded.",
   provider: "The AI service did not answer.",
   service_unavailable: "The AI service did not answer.",
   service_rate_limited: "The AI service refused more requests for now.",
@@ -84,6 +86,7 @@ export function attemptOutcome(record: AttemptRecord): string {
   if (!record.ran_query) return "Not executed";
   if (record.reason === "checks") return "Ran a query, failed its checks";
   if (record.reason === "checks_unavailable") return "Ran a query, a required check could not run";
+  if (record.reason === "provenance_incomplete") return "Ran a query, the data used could not be recorded";
   return "Ran a query, did not finish";
 }
 

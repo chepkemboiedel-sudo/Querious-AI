@@ -43,6 +43,14 @@ Version 5 (ADR 0004, Issue #31) adds one type, for the risk classifier (RC-18, U
   It holds the risk class, the RC-18 rules that applied, each registry check with whether it
   applies, is mandatory and is built yet, and the risk-policy and check-registry versions.
 
+Version 6 (ADR 0005, Issue #35) adds one type, for the provenance builder (RC-19, US-05):
+
+- ``provenance``: one per released answer, built from the plan and execution metadata. It
+  holds the sources and dataset fingerprint, the columns used, the joins, the applied
+  predicates and date boundaries, the rows considered (after joins and filters, before
+  grouping or top-N), each source's contributing rows for a join, the returned rows and
+  truncation, and whether it is complete (with what is missing).
+
 Older rows read back with the new fields at their defaults.
 
 **Extending.** A new event type is a new model added to :data:`AuditEvent`; a new field on
@@ -72,7 +80,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
-EVENT_SCHEMA_VERSION = 5
+EVENT_SCHEMA_VERSION = 6
 
 # Same folder as the dataset (app.pipeline.storage). Read here directly because the audit
 # package does not import the pipeline (ARCHITECTURE Section 4).
@@ -205,8 +213,36 @@ class RiskClassificationEvent(_EventBase):
     registry_version: Text
 
 
+class ProvenanceEvent(_EventBase):
+    """v6: which data the answer used, from the plan and execution metadata (RC-19, US-05; ADR 0005).
+
+    ``sources`` (``dataset``, ``kind``, ``table``), ``dataset_fingerprint``, ``columns``
+    (``table.column``), ``joins`` (``name``, ``left``, ``right``), ``predicates`` (each filter or
+    term definition with its ``source``), ``date_boundaries`` (``source``, ``start``, ``end``),
+    ``rows_considered`` (input rows after joins and filters, before grouping or top-N),
+    ``contributing_rows`` (for a join: ``table`` and its distinct ``rows``), ``returned_rows``
+    and ``truncated``. ``complete`` is false when a required part could not be recorded;
+    ``missing`` names it. Filter values are the plan's own predicates; no result row is stored.
+    """
+
+    event_type: Literal["provenance"] = "provenance"
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    dataset_fingerprint: str | None = None
+    columns: list[str] = Field(default_factory=list)
+    joins: list[dict[str, Any]] = Field(default_factory=list)
+    predicates: list[dict[str, Any]] = Field(default_factory=list)
+    date_boundaries: list[dict[str, Any]] = Field(default_factory=list)
+    rows_considered: int | None = Field(default=None, ge=0)
+    contributing_rows: list[dict[str, Any]] | None = None
+    returned_rows: int = Field(ge=0)
+    truncated: bool
+    complete: bool
+    missing: list[str] = Field(default_factory=list)
+
+
 Event = Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent, CompiledQueryEvent,
-              ExecutionEvent, ClarificationEvent, ClarificationChoiceEvent, RiskClassificationEvent]
+              ExecutionEvent, ClarificationEvent, ClarificationChoiceEvent, RiskClassificationEvent,
+              ProvenanceEvent]
 
 AuditEvent = Annotated[
     Event,
@@ -215,7 +251,7 @@ AuditEvent = Annotated[
 _EVENT_ADAPTER: TypeAdapter[Any] = TypeAdapter(AuditEvent)
 KNOWN_EVENT_TYPES = frozenset({"question", "plan_attempt", "error", "check_result", "compiled_query",
                                "execution", "clarification", "clarification_choice",
-                               "risk_classification"})
+                               "risk_classification", "provenance"})
 
 
 class UnknownEvent(BaseModel):

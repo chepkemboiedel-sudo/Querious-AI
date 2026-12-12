@@ -260,3 +260,23 @@ describe("A required check that could not run (Issue #32)", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });
+
+describe("Provenance that could not be recorded (Issue #35)", () => {
+  it("says so in words: capability line and the attempt, and shows no table", () => {
+    const status = failed(
+      "provenance_incomplete",
+      "Querious could not record which data the answer used, so there is no answer to show.",
+      {
+        stage: "running",
+        attempt: 1,
+        queries_run: 1,
+        attempts: [{ attempt: 1, stage: "running", reason: "provenance_incomplete", ran_query: true }],
+      },
+    );
+    expect(capabilityLine(status)).toBe("Supported operation, but the data the answer used could not be recorded.");
+    const { view } = renderFailure(status);
+    expect(screen.getByText("Attempt 1 · Ran a query, the data used could not be recorded")).toBeInTheDocument();
+    expect(screen.getByText("The query ran, but the data it used could not be recorded.")).toBeInTheDocument();
+    expect(view.container.querySelector("table")).toBeNull();
+  });
+});
