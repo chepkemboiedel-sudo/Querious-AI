@@ -116,6 +116,57 @@ export interface Answer {
   truncated: boolean;
   /** The meaning chosen on the Clarify screen, when there was a choice (Issue #27). */
   chosen_meaning?: Meaning | null;
+  /** The business terms the plan used, with their definitions (Issue #6). */
+  terms?: { name: string; description: string }[];
+}
+
+/** Screen 7's evidence, built by the backend from the audit log (Issue #6; H10, AR-7). */
+export interface Verification {
+  level: "high" | "medium" | "low" | "not_available";
+  label: string;
+  reasons: string[];
+  note: string | null;
+  blocked_by: string[];
+  policy_version: string;
+}
+
+export interface DataUsed {
+  dataset: string | null;
+  sources: string[];
+  columns: string[];
+  rows_considered: number | null;
+  per_source: { table: string; rows: number }[] | null;
+  returned_rows: number;
+  truncated: boolean;
+  filters: string[];
+  fingerprint: string | null;
+  complete: boolean;
+}
+
+export interface CheckShown {
+  check: string;
+  name: string;
+  outcome: string;
+  outcome_label: string;
+  mandatory: boolean;
+  detail: string | null;
+}
+
+export interface HowIGotThis {
+  risk_class: string | null;
+  risk_label: string | null;
+  risk_reasons: string[];
+  check_groups: { group: string; title: string; checks: CheckShown[] }[];
+  sql: string | null;
+  policies: { risk_policy: string | null; check_registry: string | null; trust_policy: string | null };
+}
+
+export interface Evidence {
+  attempt: number;
+  record: { question_id: string; attempt: number; sequence: number | null; recorded_at: string };
+  verification: Verification;
+  data_used: DataUsed | null;
+  how: HowIGotThis;
 }
 
 /** One meaning of a question, in templated words (H9): its measure, grouping and time period. */
@@ -186,6 +237,12 @@ export async function chooseMeaning(questionId: string, alternativeId: number | 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ alternative_id: alternativeId }),
   });
+}
+
+/** The recorded evidence for a finished question, or null if none was recorded (Issue #6). */
+export async function getEvidence(questionId: string): Promise<Evidence | null> {
+  const body = await request<{ evidence: Evidence | null }>(`/questions/${encodeURIComponent(questionId)}/evidence`);
+  return body.evidence;
 }
 
 export async function getQuestion(questionId: string): Promise<QuestionStatus> {

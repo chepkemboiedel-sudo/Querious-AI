@@ -247,6 +247,9 @@ class Answer:
     # The meaning the user chose on the Clarify screen, if there was a choice (Issue #27): its
     # templated measure, grouping and time period (H9), for "How I read your question".
     chosen_meaning: dict[str, str | None] | None = None
+    # The business terms the plan used, with their definitions from semantic_layer.yaml (H8), for
+    # "How I got this" (TMP-27, Issue #6). Names and fixed text only.
+    terms: tuple[dict[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -525,6 +528,7 @@ class _Run:
             message=text.message,
             how_i_read=explanation.how_i_read,
             plan_steps=explanation.plan_steps,
+            terms=tuple({"name": t.name, "description": t.description} for t in validated.terms.values()),
             columns=result.columns,
             rows=result.rows if answered else [],
             row_count=result.row_count if answered else 0,

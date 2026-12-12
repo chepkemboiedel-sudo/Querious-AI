@@ -1066,3 +1066,108 @@ td {
 .attempt-head {
   font-weight: 600;
 }
+
+/* --- Screen 7: Verification support and Data used (Issue #6) ----------------------- */
+.evidence-cards {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.evidence-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.evidence-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.support-level {
+  align-self: flex-start;
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 14px;
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+}
+
+.support-low {
+  background: #fdf1e3;
+  color: #7a3c06;
+}
+
+.support-not_available {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.support-reasons,
+.how-details ul,
+.how-details ol {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.data-used {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.data-used dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.data-used dd {
+  margin: 2px 0 0;
+}
+
+.how-details {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.how-details h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.how-details dl dt {
+  font-weight: 600;
+}
+
+.how-details dl dd {
+  margin: 0 0 6px;
+}
+
+.check-list b {
+  display: inline-block;
+  min-width: 88px;
+}
+
+.check-warning,
+.check-failed,
+.check-unavailable,
+.check-not_run {
+  color: #8a4207;
+}
+
+.sql {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--line-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+}

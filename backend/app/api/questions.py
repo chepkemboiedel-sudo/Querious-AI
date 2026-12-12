@@ -23,8 +23,17 @@ RC-09, RC-11, RC-20, US-03, US-04; H7; AR-12.
 - ``GET /questions/{question_id}/events`` returns the run's audit events, read from the
   audit log (ARCHITECTURE Section 4: api reads audit only). It answers only after the run
   has finished, and events never hold row values. It is the demo view of the audit trail.
+- ``GET /questions/{question_id}/evidence`` returns screen 7's evidence, built from the audit
+  log by fixed templates (TMP-27, Issue #6; H10, AR-7): the recorded verification support with
+  its reasons, the Data used provenance, and for "How I got this" the risk class, the checks
+  grouped by risk, and the executed SQL exactly as recorded. It answers only after the run has
+  finished, and ``evidence`` is ``null`` when no verification support was recorded (for example
+  a run that stopped before a query ran). SQL reaches the browser only here, after it ran, and
+  the browser shows it only inside "How I got this" (RC-13, POLICY P-3).
 
-The API reaches the pipeline only through :func:`app.pipeline.question.run_question`.
+The API runs the pipeline only through :func:`app.pipeline.question.run_question` (and
+:func:`~app.pipeline.question.continue_question`), and builds screen 7's evidence from the audit
+log with :func:`app.pipeline.evidence.build_evidence`, which runs nothing.
 Runs are kept in memory for polling; the audit log is the lasting record (H10, H12).
 """
 
@@ -41,6 +50,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
 from app.audit.events import AuditStore
+from app.pipeline.evidence import build_evidence
 from app.pipeline.question import (
     MAX_ATTEMPTS,
     Clarification,
@@ -206,3 +216,14 @@ def events(question_id: str) -> dict:
     stored = AuditStore().read(question_id)
     return {"question_id": question_id,
             "events": [{"sequence": s.sequence, **s.event.model_dump(mode="json")} for s in stored]}
+
+
+@router.get("/{question_id}/evidence")
+def evidence(question_id: str) -> dict:
+    run = _get(question_id)
+    with _lock:
+        done, outcome = run.done.is_set(), run.outcome
+    if not done or outcome is None or outcome.clarification is not None:
+        raise HTTPException(409, detail={"reason": "running",
+                                         "message": "The evidence is shown once the run has finished."})
+    return jsonable_encoder({"question_id": question_id, "evidence": build_evidence(AuditStore().read(question_id))})

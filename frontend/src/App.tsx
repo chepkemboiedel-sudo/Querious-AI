@@ -11,6 +11,7 @@ import {
   type QuestionStatus,
 } from "./api";
 import AnswerScreen from "./components/AnswerScreen";
+import EvidenceCards from "./components/EvidenceCards";
 import AskScreen from "./components/AskScreen";
 import ClarifyScreen from "./components/ClarifyScreen";
 import DataOverview, { type TermsState } from "./components/DataOverview";
@@ -228,14 +229,18 @@ export default function App() {
           />
         )}
         {screen === "answer" && status?.state === "done" && (
-          <AnswerScreen
-            question={question}
-            answer={status.answer}
-            onRephrase={() => {
-              setDraft(question);
-              setScreen("ask");
-            }}
-          />
+          <>
+            <AnswerScreen
+              question={question}
+              answer={status.answer}
+              onRephrase={() => {
+                setDraft(question);
+                setScreen("ask");
+              }}
+            />
+            {/* Screen 7, directly below the answer (TMP-27, Issue #6). */}
+            <EvidenceCards key={status.question_id} questionId={status.question_id} answer={status.answer} />
+          </>
         )}
       </main>
     </div>
