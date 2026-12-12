@@ -167,7 +167,7 @@ def test_the_level_policy_version_and_signals_are_stored(sample) -> None:
         columns=[CATEGORY], aggregations=[agg("sum")], group_by=[CATEGORY])]), today=TODAY)
     assert outcome.answer is not None
     [event] = trust_events("q-trust")
-    assert event.policy_version == "trust-policy-v1" and event.level in ("high", "low")
+    assert event.policy_version == "trust-policy-v1" and event.level == "high"
     assert event.reasons[-1] == NOT_A_PROBABILITY
     signals = event.signals
     assert (signals["interpretation"], signals["attempt"], signals["provenance_complete"]) == ("clear", 1, True)
@@ -250,6 +250,40 @@ def test_incomplete_provenance_is_not_available_and_blocks(sample, monkeypatch) 
     [event] = trust_events("q-na-p")
     assert event.level == "not_available" and event.blocked_by == ["provenance"]
     assert any("rows considered" in r for r in event.reasons)
+
+
+def test_a_mandatory_check_that_is_not_built_is_logged_but_does_not_block(sample, monkeypatch) -> None:
+    # Owner decision on #31 and 5A on #32: an unbuilt check is recorded as not run, not blocking.
+    from dataclasses import replace as swap
+
+    from app.pipeline import risk
+
+    registry = tuple(swap(e, implemented=False, planned_in="later") if e.check == "aggregate_type" else e
+                     for e in risk.REGISTRY)
+    monkeypatch.setattr(risk, "REGISTRY", registry)
+    outcome = run_question("q-unbuilt", "Total?", MockProvider([CLEAR, plan(aggregations=[agg("sum")])]), today=TODAY)
+    assert outcome.answer is not None
+    [event] = trust_events("q-unbuilt")
+    recorded = {c["check"]: c for c in event.signals["checks"]}
+    assert (recorded["aggregate_type"]["outcome"], recorded["aggregate_type"]["mandatory"]) == ("not_run", False)
+    assert event.level != "not_available"
+
+
+def test_a_built_mandatory_check_with_no_outcome_is_named_when_it_blocks(sample, monkeypatch) -> None:
+    from app.pipeline.checks import medium
+
+    monkeypatch.setitem(medium.MEDIUM_CHECKS, "aggregate_type", lambda ctx: None)  # gives no outcome
+
+    real = question.MEDIUM_RESULT_CHECKS
+
+    def drop_aggregate_type(*args, **kwargs):
+        return [o for o in real(*args, **kwargs) if o is not None and o.check != "aggregate_type"]
+
+    monkeypatch.setattr(question, "MEDIUM_RESULT_CHECKS", drop_aggregate_type)
+    outcome = run_question("q-none", "Total?", MockProvider([CLEAR, plan(aggregations=[agg("sum")])]), today=TODAY)
+    assert outcome.answer is None and outcome.failure.reason == "checks_unavailable"
+    errors = [s.event for s in AuditStore().read("q-none") if s.event.event_type == "error"]
+    assert "aggregate_type" in errors[-1].message
 
 
 def test_the_trust_event_round_trips(tmp_path) -> None:

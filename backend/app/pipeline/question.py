@@ -489,8 +489,10 @@ class _Run:
             validated=True, compiled=True, executed=True, attempt=attempt,
             checks=tuple(
                 [CheckSignal(c.check, "passed", c.mandatory) for c in risk.checks if c.check in STAGE_CHECKS]
+                # A mandatory check that is not built yet is logged as not run and does not block
+                # (owner decision on #31 and 5A on #32): it counts as mandatory only when built.
                 + [CheckSignal(c.check, produced[c.check].outcome if c.check in produced else "not_run",
-                               c.mandatory, produced[c.check].detail if c.check in produced else None)
+                               c.check in required, produced[c.check].detail if c.check in produced else None)
                    for c in risk.checks if c.check not in STAGE_CHECKS and (c.mandatory or c.check in produced)]
                 + [CheckSignal(o.check, o.outcome, False, o.detail) for o in outcomes
                    if o.check not in {c.check for c in risk.checks}]),
@@ -502,10 +504,11 @@ class _Run:
             question_id=question_id, attempt=attempt, level=trust.level, reasons=list(trust.reasons),
             blocked_by=list(trust.blocked_by), signals=signals.for_audit(), policy_version=trust.policy_version))
         if not trust.released:
-            missing = [c for c in outcomes if c.outcome == "unavailable" and c.check in required]
-            if missing or "unavailable_checks" in trust.blocked_by:
+            if "unavailable_checks" in trust.blocked_by:
+                # Named from the signals that blocked it, so a check that gave no outcome is named too.
+                missing = [c for c in signals.checks if c.mandatory and c.outcome in ("unavailable", "not_run")]
                 return fail("running", "checks_unavailable", "Mandatory checks could not run: " + "; ".join(
-                    f"{c.check}: {c.detail}" if c.detail else c.check for c in missing))
+                    f"{c.check}: {c.detail}" if c.detail else f"{c.check}: not run" for c in missing))
             if "provenance" in trust.blocked_by:
                 return fail("running", "provenance_incomplete",
                             "Provenance is incomplete: " + ", ".join(provenance.missing) + ".")
