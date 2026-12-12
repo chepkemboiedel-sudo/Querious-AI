@@ -64,7 +64,7 @@ def test_store_is_a_local_sqlite_file_in_the_data_folder(data_dir: Path) -> None
 def test_events_carry_a_schema_version_and_utc_timestamp(store: AuditStore) -> None:
     stored = store.append(QuestionEvent(question_id="q", question="hi"))
     event = store.read("q")[0].event
-    assert event.schema_version == EVENT_SCHEMA_VERSION == 7
+    assert event.schema_version == EVENT_SCHEMA_VERSION == 8
     assert event.timestamp.utcoffset() == dt.timedelta(0)
     assert event == stored.event
 

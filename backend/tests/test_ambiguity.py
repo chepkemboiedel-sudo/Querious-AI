@@ -253,7 +253,7 @@ def test_spy_zero_executions_before_a_selection(sample, execution_spy) -> None:
     assert len(outcome.clarification.alternatives) == 2
     assert outcome.stages == ["understanding"]
     assert len(mock.calls) == 1  # only the ambiguity check; nothing was planned
-    assert event_types("q-amb") == ["question", "clarification"]
+    assert event_types("q-amb") == ["question", "clarification", "outcome"]  # outcome: clarify (#37)
     execution_spy.assert_nothing_ran()
 
 
@@ -273,9 +273,9 @@ def test_selection_is_recorded_revalidated_and_planned_with(sample, execution_sp
 
     outcome = continue_question("q-pick", QUESTION, first.clarification, 1, mock, today=TODAY)
     assert outcome.answer is not None and outcome.answer.status == "answered"
-    assert event_types("q-pick") == ["question", "clarification", "clarification_choice", "plan_attempt",
-                                     "risk_classification", "compiled_query", "execution"] + ["check_result"] * 10 + ["provenance", "trust_assessment"]  # 3 base + 4 Medium + 3 High; provenance (#35); trust (#34)
-    choice = AuditStore().read("q-pick")[2].event
+    assert event_types("q-pick") == ["question", "clarification", "outcome", "clarification_choice", "plan_attempt",
+                                     "capability", "risk_classification", "compiled_query", "execution"] + ["check_result"] * 10 + ["provenance", "trust_assessment", "answer", "attempt_outcome", "outcome"]  # 3 base + 4 Medium + 3 High; provenance (#35); trust (#34); #37
+    choice = AuditStore().read("q-pick")[3].event
     assert choice.choice == 1 and choice.valid is True and choice.issues == []
     assert choice.interpretation == Interpretation.model_validate(BY_CITY).model_dump(mode="json")
     # The planner was told which meaning the user chose.
@@ -294,8 +294,8 @@ def test_none_of_these_runs_nothing(sample, execution_spy) -> None:
     assert outcome.answer is None and outcome.failure.reason == "rephrase"
     assert outcome.failure.message == REASONS["rephrase"]
     assert len(mock.calls) == 1
-    assert event_types("q-none")[-1] == "clarification_choice"
-    assert AuditStore().read("q-none")[-1].event.choice is None
+    assert event_types("q-none")[-2:] == ["clarification_choice", "outcome"]
+    assert AuditStore().read("q-none")[-2].event.choice is None
     execution_spy.assert_nothing_ran()
 
 
@@ -307,7 +307,7 @@ def test_a_choice_that_fails_revalidation_runs_nothing(sample, execution_spy) ->
     mock = MockProvider([PLAN_BY_CITY])
     outcome = continue_question("q-stale", QUESTION, stale, 1, mock, today=TODAY)
     assert outcome.failure.reason == "choice_invalid" and mock.calls == []
-    choice = AuditStore().read("q-stale")[2].event
+    choice = AuditStore().read("q-stale")[3].event
     assert choice.valid is False and choice.issues[0]["code"] == "unknown_column"
     execution_spy.assert_nothing_ran()
 
@@ -320,7 +320,7 @@ def test_a_choice_for_a_replaced_dataset_runs_nothing(sample, execution_spy) -> 
     mock = MockProvider([PLAN_BY_CITY])
     outcome = continue_question("q-swap", QUESTION, first.clarification, 1, mock, today=TODAY)
     assert outcome.failure.reason == "choice_invalid" and mock.calls == []
-    assert AuditStore().read("q-swap")[-2].event.issues[0]["code"] == "dataset_changed"
+    assert AuditStore().read("q-swap")[-3].event.issues[0]["code"] == "dataset_changed"
     execution_spy.assert_nothing_ran()
 
 
@@ -333,7 +333,7 @@ def test_an_id_that_was_not_offered_is_refused(sample) -> None:
 def test_malformed_ambiguity_answer_fails_honestly_and_runs_nothing(sample, execution_spy) -> None:
     outcome = run_question("q-mal", QUESTION, MockProvider([{"maybe": True}]), today=TODAY)
     assert outcome.failure.reason == "ambiguity" and outcome.failure.stage == "understanding"
-    assert event_types("q-mal") == ["question", "error"]
+    assert event_types("q-mal") == ["question", "error", "outcome"]
     execution_spy.assert_nothing_ran()
 
 
@@ -387,8 +387,8 @@ def test_api_returns_alternatives_then_accepts_the_selection(client, sample, api
     final = settle(client, question_id)
     assert final["state"] == "done" and final["answer"]["status"] == "answered"
     events = client.get(f"/questions/{question_id}/events").json()["events"]
-    assert [e["event_type"] for e in events][:3] == ["question", "clarification", "clarification_choice"]
-    assert events[2]["choice"] == 2
+    assert [e["event_type"] for e in events][:4] == ["question", "clarification", "outcome", "clarification_choice"]
+    assert events[3]["choice"] == 2
 
 
 def test_api_none_of_these_runs_nothing(client, sample, api_mock, execution_spy) -> None:

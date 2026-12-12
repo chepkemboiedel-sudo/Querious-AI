@@ -98,8 +98,9 @@ def test_no_step_waits_for_confirmation_between_validation_and_execution(sample)
     # One call runs every stage through to the answer; there is no pause or second call.
     outcome = run_question("q-no-pause", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.answer is not None
-    assert event_types("q-no-pause") == ["question", "clarification", "plan_attempt", "risk_classification", "compiled_query",
-                                        "execution"] + ["check_result"] * 7 + ["provenance", "trust_assessment"]  # provenance (#35); 3 base + 3 Medium (#32) + join_cardinality (#33; a grouped term needs no reconciliation)
+    assert event_types("q-no-pause") == ["question", "clarification", "plan_attempt", "capability", "risk_classification",
+                                        "compiled_query", "execution"] + ["check_result"] * 7 + [
+        "provenance", "trust_assessment", "answer", "attempt_outcome", "outcome"]  # provenance (#35); 3 base + 3 Medium (#32) + join_cardinality (#33; a grouped term needs no reconciliation)
 
 
 def test_stage_endpoint_reports_the_current_stage(client, sample, use_mock, monkeypatch) -> None:
@@ -130,8 +131,9 @@ def test_every_step_writes_audit_events_with_plan_sql_model_and_fingerprint(clie
     question_id = ask(client)
     wait(client, question_id)
     events = {s.event.event_type: s.event for s in AuditStore().read(question_id)}
-    assert list(events) == ["question", "clarification", "plan_attempt", "risk_classification", "compiled_query",
-                            "execution", "check_result", "provenance", "trust_assessment"]
+    assert list(events) == ["question", "clarification", "plan_attempt", "capability", "risk_classification",
+                            "compiled_query", "execution", "check_result", "provenance", "trust_assessment",
+                            "answer", "attempt_outcome", "outcome"]
     assert events["question"].dataset_fingerprint == loader.active_dataset().fingerprint
     assert events["plan_attempt"].model == "mock-model"
     assert events["plan_attempt"].prompt_version
@@ -159,10 +161,12 @@ def test_failures_are_audited_with_their_stage(sample, execution_spy) -> None:
     # Three malformed plans: each attempt is audited, then the run stops (TMP-19, H6).
     run_question("q-bad", "Which cities?", MockProvider([CLEAR, MALFORMED, MALFORMED, MALFORMED]))
     stored = [s.event for s in AuditStore().read("q-bad")]
-    assert [e.event_type for e in stored] == ["question", "clarification"] + ["plan_attempt", "error"] * 3
+    assert [e.event_type for e in stored] == (["question", "clarification"]
+                                              + ["plan_attempt", "error", "attempt_outcome"] * 3 + ["outcome"])
     assert stored[2].plan is None and stored[2].model == "mock"
     assert stored[3].stage == "planning"
-    assert [e.attempt for e in stored[2:]] == [1, 1, 2, 2, 3, 3]
+    assert [e.attempt for e in stored[2:-1]] == [1, 1, 1, 2, 2, 2, 3, 3, 3]
+    assert {e.label for e in stored if e.event_type == "attempt_outcome"} == {"not_executed"}
     execution_spy.assert_nothing_ran()
 
 
@@ -170,7 +174,7 @@ def test_provider_failure_is_audited_and_runs_nothing(sample, execution_spy) -> 
     outcome = run_question("q-down", "Which cities?",
                            MockProvider([CLEAR, ProviderError("unavailable", "service down")]))
     assert outcome.failure.reason == "service_unavailable"
-    assert event_types("q-down") == ["question", "clarification", "plan_attempt", "error"]
+    assert event_types("q-down") == ["question", "clarification", "plan_attempt", "error", "attempt_outcome", "outcome"]
     execution_spy.assert_nothing_ran()
 
 
@@ -180,7 +184,7 @@ def test_missing_key_is_audited_and_never_shown(client, sample, monkeypatch) -> 
     body = wait(client, ask(client))  # the real factory: Gemini from the environment
     assert body["state"] == "failed" and body["failure"]["reason"] == "service_not_configured"
     # The ambiguity check is the first model call, so the missing key shows there (#26).
-    assert AuditStore().read(body["question_id"])[-1].event.stage == "understanding"
+    assert AuditStore().read(body["question_id"])[-1].event.stage == "understanding"  # the outcome (#37)
 
 
 def test_database_error_is_audited_under_running(sample, monkeypatch) -> None:
@@ -193,7 +197,9 @@ def test_database_error_is_audited_under_running(sample, monkeypatch) -> None:
     outcome = run_question("q-db", "Which cities?", MockProvider([CLEAR, PLAN, PLAN, PLAN]))
     assert outcome.failure.stage == "running" and outcome.failure.reason == "query"
     assert outcome.failure.attempts == 3
-    assert event_types("q-db")[-1] == "error"
+    assert event_types("q-db")[-3:] == ["error", "attempt_outcome", "outcome"]
+    labels = [s.event.label for s in AuditStore().read("q-db") if s.event.event_type == "attempt_outcome"]
+    assert labels == ["executed_failed_checks"] * 3  # each query reached the database
 
 
 # --- result checks report under the running stage ----------------------------------------
@@ -282,18 +288,23 @@ def test_events_endpoint_returns_the_audit_trail_after_the_run(client, sample, u
     question_id = ask(client)
     wait(client, question_id)
     body = client.get(f"/questions/{question_id}/events").json()
-    assert [e["event_type"] for e in body["events"]] == ["question", "clarification", "plan_attempt",
-                                                         "risk_classification", "compiled_query", "execution"] + ["check_result"] * 7 + ["provenance", "trust_assessment"]
+    assert [e["event_type"] for e in body["events"]] == ["question", "clarification", "plan_attempt", "capability",
+                                                         "risk_classification", "compiled_query", "execution"] + ["check_result"] * 7 + [
+        "provenance", "trust_assessment", "answer", "attempt_outcome", "outcome"]
     assert [e["sequence"] for e in body["events"]] == sorted(e["sequence"] for e in body["events"])
 
 
-def test_events_endpoint_holds_no_row_values(client, sample, use_mock) -> None:
+def test_only_the_answer_event_holds_row_values(client, sample, use_mock) -> None:
+    # The answer event is the RC-09 result summary (#37, ADR 0007): the only place result values are kept.
     use_mock.add_response(PLAN)
     question_id = ask(client)
     rows = wait(client, question_id)["answer"]["rows"]
-    text = client.get(f"/questions/{question_id}/events").text
+    events = client.get(f"/questions/{question_id}/events").json()["events"]
     cities = {row[0] for row in rows}
-    assert cities and not any(f'"{city}"' in text for city in cities)
+    others = json.dumps([e for e in events if e["event_type"] != "answer"])
+    assert cities and not any(f'"{city}"' in others for city in cities)
+    [answer] = [e for e in events if e["event_type"] == "answer"]
+    assert [row[0] for row in answer["rows"]] == [row[0] for row in rows]
 
 
 def test_events_endpoint_waits_for_the_run_to_finish(client, sample, use_mock, monkeypatch) -> None:
