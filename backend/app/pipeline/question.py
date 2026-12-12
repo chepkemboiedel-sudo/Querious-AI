@@ -106,6 +106,7 @@ from app.pipeline.ir import PlanSchemaError
 from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
 from app.pipeline.rejection import MISSING_DATA_CODES, reject_early, suggest
 from app.pipeline.provenance import build_provenance
+from app.pipeline.provenance import unbuildable as unbuildable_provenance
 from app.pipeline.risk import classify
 from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_plan
@@ -472,7 +473,10 @@ class _Run:
 
         # Provenance (RC-19, #35): which data the answer used, from the plan and execution
         # metadata. Incomplete provenance stops the answer: honest failure, no retry, no number.
-        provenance = PROVENANCE_BUILDER(validated, compiled, result, summary)
+        try:
+            provenance = PROVENANCE_BUILDER(validated, compiled, result, summary)
+        except Exception as exc:  # noqa: BLE001 - recorded as incomplete provenance, never dropped
+            provenance = unbuildable_provenance(result, summary, type(exc).__name__)
         audit.append(ProvenanceEvent(question_id=question_id, attempt=attempt, **provenance.for_audit()))
         if not provenance.complete:
             return fail("running", "provenance_incomplete",

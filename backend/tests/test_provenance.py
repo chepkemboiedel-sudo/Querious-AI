@@ -18,9 +18,10 @@ from app.audit.events import AuditStore
 from app.llm.mock import MockProvider
 from app.pipeline import loader, provenance, question
 from app.pipeline.compiler import compile_plan
-from app.pipeline.executor import QueryDatabaseError, QueryResult, run_select
+from app.pipeline.executor import NoActiveDatasetError, QueryDatabaseError, QueryResult, QueryTimeoutError, run_select
 from app.pipeline.provenance import build_provenance
 from app.pipeline.question import REASONS, run_question
+from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import validate_plan
 
 TODAY = dt.date(2026, 12, 10)
@@ -81,11 +82,11 @@ TERM = {"ir_version": 1, "source_table": "customers",
         "aggregations": [{"kind": "term", "name": "active customer", "alias": "active"}]}
 
 
-def build(raw: dict, result: QueryResult | None = None, dataset=None):
+def build(raw: dict, result: QueryResult | None = None, dataset=None, today: dt.date = TODAY):
     summary = loader.active_dataset()
     layer = loader.active_semantic_layer()
     validated = validate_plan(raw, summary.tables, layer)
-    compiled = compile_plan(validated, layer, today=TODAY)
+    compiled = compile_plan(validated, layer, today=today)
     return build_provenance(validated, compiled, result or run_select(compiled.sql), dataset or summary)
 
 
@@ -151,20 +152,56 @@ def test_predicates_and_date_boundaries(data) -> None:
         {"kind": "between", "column": ORDER_DATE, "low": "2026-11-01", "high": "2026-11-30"}])
     built = build(raw)
     assert [p["source"] for p in built.predicates] == ["filters.0", "filters.1", "filters.2"]
-    assert built.predicates[0] == {"source": "filters.0", **COMPLETED}
+    assert built.predicates[0] == {"source": "filters.0", "applies_to": "rows considered", **COMPLETED}
     assert built.date_boundaries == [
-        {"source": "filters.1", "start": "2026-11-10", "end": "2026-12-10"},
-        {"source": "filters.2", "start": "2026-11-01", "end": "2026-11-30"}]
+        {"source": "filters.1", "applies_to": "rows considered", "start": "2026-11-10", "end": "2026-12-10"},
+        {"source": "filters.2", "applies_to": "rows considered", "start": "2026-11-01", "end": "2026-11-30"}]
     assert "orders.status" in built.columns and "orders.order_date" in built.columns
 
 
-def test_a_term_records_its_definition_and_resolved_dates(data) -> None:
+@pytest.mark.parametrize(("op", "start", "end"), [
+    (">", "2026-11-12", None), (">=", "2026-11-12", None),
+    ("<", None, "2026-11-12"), ("<=", None, "2026-11-12"),
+    ("=", "2026-11-12", "2026-11-12"),
+])
+def test_a_comparison_on_a_date_column_is_a_date_boundary(data, op, start, end) -> None:
+    built = build(plan(aggregations=[agg("count", None)],
+                       filters=[{"kind": "compare", "column": ORDER_DATE, "op": op, "value": "2026-11-12"}]))
+    assert built.date_boundaries == [{"source": "filters.0", "applies_to": "rows considered",
+                                      "start": start, "end": end}]
+
+
+def test_a_not_equal_date_or_a_comparison_on_another_column_is_no_boundary(data) -> None:
+    built = build(plan(aggregations=[agg("count", None)], filters=[
+        {"kind": "compare", "column": ORDER_DATE, "op": "!=", "value": "2026-11-12"},
+        {"kind": "compare", "column": AMOUNT, "op": ">", "value": 15}]))
+    assert built.date_boundaries == []
+
+
+TERM_LABEL = "the measure of term 'active customer'"
+
+
+def test_a_term_records_its_definition_labelled_as_applying_to_its_measure(data) -> None:
     built = build(TERM)
     [predicate] = built.predicates
-    assert predicate["source"] == "term 'active customer'" and predicate["column"] == "orders.order_date"
+    assert (predicate["source"], predicate["applies_to"], predicate["column"]) == (
+        "term 'active customer'", TERM_LABEL, "orders.order_date")
     [boundary] = built.date_boundaries
-    assert boundary["source"] == "term 'active customer'"
-    assert built.rows_considered == 4 and built.complete
+    assert (boundary["source"], boundary["applies_to"]) == ("term 'active customer'", TERM_LABEL)
+    assert built.complete
+
+
+def test_rows_considered_does_not_apply_a_term_filter(data) -> None:
+    # Owner decision on #35 (2a): rows considered is after joins and the plan's own filters. On
+    # this date every order is outside the term's 90-day window, so the term counts no one,
+    # yet the four joined orders are still the rows considered.
+    later = dt.date(2027, 2, 20)
+    layer = loader.active_semantic_layer()
+    validated = validate_plan(TERM, loader.active_dataset().tables, layer)
+    answer = run_select(compile_plan(validated, layer, today=later).sql)
+    assert answer.rows == [(0,)]
+    built = build(TERM, today=later)
+    assert built.rows_considered == 4
 
 
 def test_a_between_on_a_non_date_column_is_a_predicate_not_a_date_boundary(data) -> None:
@@ -175,18 +212,38 @@ def test_a_between_on_a_non_date_column_is_a_predicate_not_a_date_boundary(data)
 
 # --- incomplete provenance (blocks release) ------------------------------------------------------
 
-def broken_helper(monkeypatch) -> None:
+def broken_helper(monkeypatch, error: Exception | None = None) -> None:
     def broken(sql, **kwargs):
-        raise QueryDatabaseError("IOException", "x")
+        raise error or QueryDatabaseError("IOException", "x")
 
     monkeypatch.setattr(provenance, "run_helper_select", broken)
 
 
-def test_a_count_that_cannot_run_makes_provenance_incomplete(data, monkeypatch) -> None:
-    broken_helper(monkeypatch)
+@pytest.mark.parametrize("error", [
+    QueryDatabaseError("IOException", "x"),
+    QueryTimeoutError(15),
+    UnsafeSQLError("refused"),          # the gate refused the count
+    NoActiveDatasetError("none"),
+])
+def test_a_count_that_cannot_run_makes_provenance_incomplete(data, monkeypatch, error) -> None:
+    broken_helper(monkeypatch, error)
     built = build(JOINED)
     assert not built.complete and built.missing == ["rows considered", "contributing rows per source"]
     assert built.rows_considered is None and built.contributing_rows is None
+
+
+def test_a_table_with_its_own_rowid_column_is_not_counted_per_source(data, execution_spy) -> None:
+    from dataclasses import replace
+
+    from app.pipeline.schema_profile import ColumnProfile
+
+    summary = loader.active_dataset()
+    tables = [replace(t, columns=[*t.columns, ColumnProfile("RowId", "BIGINT")]) if t.name == "orders" else t
+              for t in summary.tables]
+    built = build(JOINED, dataset=replace(summary, tables=tables))
+    assert not built.complete and built.missing == ["contributing rows per source"]
+    assert built.rows_considered == 4 and built.contributing_rows is None
+    assert not any("rowid" in sql.lower() for p, sql in execution_spy.statements if p == "helper")
 
 
 def test_a_missing_fingerprint_makes_provenance_incomplete(data) -> None:
@@ -210,7 +267,39 @@ def test_incomplete_provenance_stops_the_answer_honestly(data, monkeypatch) -> N
     assert errors[-1].message == "Provenance is incomplete: rows considered."
 
 
+def test_an_error_inside_the_builder_still_records_incomplete_provenance(data, monkeypatch) -> None:
+    def broken(*args):
+        raise ValueError("unexpected")
+
+    monkeypatch.setattr(question, "PROVENANCE_BUILDER", broken)
+    outcome = run_question("q-prov-e", "How many orders?", MockProvider([CLEAR, COUNT]), today=TODAY)
+    assert outcome.answer is None and outcome.failure.reason == "provenance_incomplete"
+    [event] = [s.event for s in AuditStore().read("q-prov-e") if s.event.event_type == "provenance"]
+    assert event.complete is False and event.missing == ["provenance could not be built (ValueError)"]
+    assert event.returned_rows == 1
+
+
 # --- in the pipeline: matches the audit record (H10) ----------------------------------------------
+
+RICH = plan(joins=JOIN, columns=[CITY], aggregations=[agg("sum")], group_by=[CITY], filters=[
+    COMPLETED, {"kind": "relative_date", "column": ORDER_DATE, "last": 60, "unit": "day"}])
+
+
+@pytest.mark.parametrize("raw", [RICH, TERM])
+def test_predicates_and_date_boundaries_match_the_audit_record(data, raw) -> None:
+    outcome = run_question("q-prov-m", "Question?", MockProvider([CLEAR, raw]), today=TODAY)
+    assert outcome.answer is not None
+    events = {s.event.event_type: s.event for s in AuditStore().read("q-prov-m")}
+    prov, compiled = events["provenance"], events["compiled_query"]
+    rows = [{k: v for k, v in p.items() if k not in ("source", "applies_to")}
+            for p in prov.predicates if p["applies_to"] == "rows considered"]
+    assert rows == compiled.plan["filters"] and len(rows) == len(raw.get("filters", []))
+    terms = [p for p in prov.predicates if p["applies_to"] != "rows considered"]
+    assert len(terms) == (1 if raw is TERM else 0)
+    resolved = [{"source": b["source"], "start": b["start"], "end": b["end"]} for b in prov.date_boundaries
+                if b["source"] in {d["source"] for d in compiled.resolved_dates}]
+    assert resolved == [{"source": d["source"], "start": d["start"], "end": d["end"]} for d in compiled.resolved_dates]
+    assert resolved  # each fixture has a resolved relative date
 
 def test_provenance_is_recorded_and_matches_the_audit_record(data, execution_spy) -> None:
     outcome = run_question("q-prov", "Total by city?", MockProvider([CLEAR, JOINED]), today=TODAY)

@@ -1,6 +1,10 @@
 # ADR 0005: Audit event model version 6 (provenance)
 
-- Status: Proposed for Issue #35. The owner decided on 2026-12-11 to use one ADR per Issue (ADR 0005 and 0006), to build #35 before #34, and to accept the defaults for "incomplete provenance" and the counts. Because #35 is built first, provenance takes ADR 0005 (events v6) and the trust policy takes ADR 0006 (events v7). This ADR ships in the same PR as the code, as ADRs 0001–0004 did. The owner's GitHub approval of that PR accepts it.
+- Status: Proposed for Issue #35. The owner's decisions are recorded on #35 (comments of 2026-12-11T19:28:44Z and 2026-12-12T03:19:59Z):
+  - one ADR per Issue;
+  - #35 is built before #34, so provenance takes ADR 0005 (events v6) and the trust policy takes ADR 0006 (events v7), with numbers following merge order;
+  - the defaults for "incomplete provenance" and the counts;
+  - rows considered does not apply a term's filter, and each term filter is labelled as applying to that term's measure. This ADR ships in the same PR as the code, as ADRs 0001–0004 did. The owner's GitHub approval of that PR accepts it.
 - Date: 2026-12-11
 - Rule or contract affected: the 🔒 audit event model (ARCHITECTURE.md §5, `backend/app/audit/events.py`). No hard rule changes.
 
@@ -21,12 +25,13 @@ Extend the model to `schema_version` 6 with one new event type, following the ad
   - `dataset_fingerprint`: the active dataset's fingerprint.
   - `columns`: every column the compiled query uses, as `table.column`, including filter, join and term columns.
   - `joins`: each declared join used, as `name`, `left` and `right`.
-  - `predicates`: each plan filter as recorded in `compiled_query.plan`, and each term definition used, with its `source`.
-  - `date_boundaries`: each resolved relative date, and each `between` filter on a date column, as `source`, `start` and `end`.
-  - `rows_considered`: the input count after joins and filters, before grouping or top-N. It comes from a helper `SELECT count(*)` through the executor's gate and limits (RC-23), never from the result's length.
+  - `predicates`: each plan filter as recorded in `compiled_query.plan`, and each term definition used, with its `source` and `applies_to`. A plan filter applies to `rows considered`; a term's filter applies only to `the measure of term '<name>'`.
+  - `date_boundaries`: each resolved relative date, each `between` filter on a date column, and each comparison on a date column, as `source`, `applies_to`, `start` and `end`. A comparison is open at one end (`null`), except `=`, which sets both.
+  - `rows_considered`: the input count after joins and the plan's own filters, before grouping or top-N. A term's filter is not applied to it. It comes from a helper `SELECT count(*)` through the executor's gate and limits (RC-23), never from the result's length.
   - `contributing_rows`: for a join, each table with its distinct `rows` among the rows considered; `null` without a join.
   - `returned_rows` and `truncated`: what the answer returned, recorded separately.
-  - `complete` and `missing`: whether every required part was recorded. If not, `missing` names what is missing: `dataset fingerprint`, `rows considered`, or `contributing rows per source`.
+  - `complete` and `missing`: whether every required part was recorded. If not, `missing` names what is missing: `dataset fingerprint`, `rows considered`, `contributing rows per source`, or `provenance could not be built (<error type>)`.
+  - Per-source counts use DuckDB's `rowid`. A joined table with its own column named `rowid` can't be counted that way, so its provenance is incomplete.
 
 The event holds names, the plan's own predicates and counts. It never holds result rows (H4, POLICY D-1).
 

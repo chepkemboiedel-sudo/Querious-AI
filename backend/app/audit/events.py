@@ -218,8 +218,10 @@ class ProvenanceEvent(_EventBase):
 
     ``sources`` (``dataset``, ``kind``, ``table``), ``dataset_fingerprint``, ``columns``
     (``table.column``), ``joins`` (``name``, ``left``, ``right``), ``predicates`` (each filter or
-    term definition with its ``source``), ``date_boundaries`` (``source``, ``start``, ``end``),
-    ``rows_considered`` (input rows after joins and filters, before grouping or top-N),
+    term definition with its ``source`` and ``applies_to``), ``date_boundaries`` (``source``,
+    ``applies_to``, ``start``, ``end``; an open end is ``null``), ``rows_considered`` (input rows
+    after joins and the plan's own filters, before grouping or top-N; a term's filter applies
+    only to its measure),
     ``contributing_rows`` (for a join: ``table`` and its distinct ``rows``), ``returned_rows``
     and ``truncated``. ``complete`` is false when a required part could not be recorded;
     ``missing`` names it. Filter values are the plan's own predicates; no result row is stored.
