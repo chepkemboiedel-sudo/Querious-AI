@@ -111,6 +111,7 @@ from app.pipeline.explain import explain_plan, summarize
 from app.pipeline.ir import PlanSchemaError
 from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
 from app.pipeline.rejection import MISSING_DATA_CODES, reject_early, suggest
+from app.pipeline.followups import build_follow_ups
 from app.pipeline.preview import Preview, build_preview
 from app.pipeline.provenance import build_provenance
 from app.pipeline.provenance import unbuildable as unbuildable_provenance
@@ -253,6 +254,9 @@ class Answer:
     # The business terms the plan used, with their definitions from semantic_layer.yaml (H8), for
     # "How I got this" (TMP-27, Issue #6). Names and fixed text only.
     terms: tuple[dict[str, str], ...] = ()
+    # Up to three schema-validated follow-up questions (TMP-32, Issue #41): templated from the final
+    # checked plan, no model call (RC-21). Each is asked as a new question when picked.
+    follow_ups: tuple[dict[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -543,6 +547,7 @@ class _Run:
             row_count=result.row_count if answered else 0,
             truncated=result.truncated,
             chosen_meaning=self.chosen_meaning,
+            follow_ups=tuple(f.for_api() for f in build_follow_ups(validated, summary.tables, semantic, question)),
         )
         return self.outcome
 

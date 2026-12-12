@@ -11,6 +11,7 @@ import {
   type QuestionStatus,
 } from "./api";
 import AnswerScreen from "./components/AnswerScreen";
+import FollowUps from "./components/FollowUps";
 import EvidenceCards from "./components/EvidenceCards";
 import AskScreen from "./components/AskScreen";
 import ClarifyScreen from "./components/ClarifyScreen";
@@ -238,6 +239,8 @@ export default function App() {
                 setScreen("ask");
               }}
             />
+            {/* Screen 6's follow-up chips (TMP-32, Issue #41): each is asked as a new question. */}
+            <FollowUps followUps={status.answer.follow_ups ?? []} onAsk={ask} />
             {/* Screen 7, directly below the answer (TMP-27, Issue #6). */}
             <EvidenceCards key={status.question_id} questionId={status.question_id} answer={status.answer} />
           </>

@@ -118,6 +118,15 @@ export interface Answer {
   chosen_meaning?: Meaning | null;
   /** The business terms the plan used, with their definitions (Issue #6). */
   terms?: { name: string; description: string }[];
+  /** Up to three schema-validated follow-up questions (Issue #41, RC-21). */
+  follow_ups?: FollowUp[];
+}
+
+/** A follow-up question built locally from the checked plan and the schema (RC-21). */
+export interface FollowUp {
+  question: string;
+  /** What it uses, e.g. "orders.amount · orders.status". */
+  basis: string;
 }
 
 /** Screen 7's evidence, built by the backend from the audit log (Issue #6; H10, AR-7). */
