@@ -711,6 +711,33 @@ td {
   font-weight: 600;
 }
 
+/* --- Screen 5: the capability and risk preview (Issue #36) ------------------------------ */
+
+.ask-card-readonly {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.ask-preview {
+  margin: 0;
+}
+
+.plan-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid #0e6f69;
+  border-radius: 10px;
+  background: #eef7f6;
+  font-size: 14px;
+}
+
+.plan-preview-title {
+  color: #0b5c57;
+}
+
 .stages {
   list-style: none;
   margin: 0;

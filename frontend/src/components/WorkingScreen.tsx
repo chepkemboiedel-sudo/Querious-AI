@@ -1,4 +1,5 @@
 import type { QuestionStatus, Stage } from "../api";
+import PlanPreviewBlock, { previewSummary } from "./PlanPreview";
 
 interface Props {
   question: string;
@@ -39,12 +40,15 @@ function stepStates(status: QuestionStatus | null): StepState[] {
 
 /**
  * Screen 5 (Working): the four named stages, from polling the question about every 500 ms
- * (OD-6, AR-12). It shows no SQL and no plan (RC-13).
+ * (OD-6, AR-12). Once the plan is checked, the "Ask your data" card and the preview show its
+ * operations and risk class before the query runs (#36, RC-20). It shows no SQL and no plan (RC-13).
  */
 export default function WorkingScreen({ question, status, error, onAskAnother }: Props) {
   const states = stepStates(status);
   const running = status?.stage === "running";
   const finished = status?.state === "done" || status?.state === "failed";
+  // The checked plan's preview (#36): only while working, and only once the plan is checked.
+  const preview = status?.state === "working" ? (status.preview ?? null) : null;
 
   return (
     <section aria-labelledby="working-title" className="card working">
@@ -53,7 +57,14 @@ export default function WorkingScreen({ question, status, error, onAskAnother }:
           Working
         </h2>
       </div>
-      <p className="working-question">“{question}”</p>
+      <section aria-label="Ask your data" className="ask-card ask-card-readonly">
+        <span className="ask-label">Ask your data</span>
+        <p className="working-question">“{question}”</p>
+        <p className="muted small ask-preview">
+          {preview ? previewSummary(preview) : "Operations and risk are previewed before anything runs."}
+        </p>
+      </section>
+      {preview && <PlanPreviewBlock preview={preview} />}
       <ol className="stages" aria-live="polite">
         {STAGES.map((stage, i) => (
           <li key={stage.id} className={`stage stage-${states[i]}`}>
