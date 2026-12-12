@@ -197,9 +197,31 @@ export interface AttemptRecord {
   ran_query: boolean;
 }
 
+/**
+ * The capability and risk preview (TMP-26, Issue #36): what the checked plan will do, its risk
+ * class, a short reason and the checks that class adds. Templated text only; no SQL, no values,
+ * no promise of accuracy or speed (RC-20).
+ */
+export interface PlanPreview {
+  attempt: number;
+  operations: string[];
+  risk_class: "low" | "medium" | "high";
+  risk_label: string;
+  reason: string;
+  extra_checks: string[];
+}
+
 export type QuestionStatus =
   // attempt / max_attempts: the planning attempt, for "Attempt n of 3" (TMP-19); null before planning.
-  | { question_id: string; state: "working"; stage: Stage; attempt?: number | null; max_attempts?: number }
+  // preview: the checked plan's operations and risk class, before the query runs (#36); null before.
+  | {
+      question_id: string;
+      state: "working";
+      stage: Stage;
+      attempt?: number | null;
+      max_attempts?: number;
+      preview?: PlanPreview | null;
+    }
   | { question_id: string; state: "done"; stage: Stage; answer: Answer }
   | {
       question_id: string;

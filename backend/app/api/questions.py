@@ -7,6 +7,8 @@ RC-09, RC-11, RC-20, US-03, US-04; H7; AR-12.
 - ``GET /questions/{question_id}`` reports the current stage (understanding, planning,
   checking, running), and from planning on the current ``attempt`` with ``max_attempts`` (3),
   for "Attempt n of 3" (TMP-19, Issue #10). The browser polls it about every 500 ms (OD-6).
+  Once the plan is checked and before the answer query runs, it also carries the ``preview``
+  (#36): operations, risk class, a short reason and the extra checks; a corrected plan replaces it.
   A failed run also reports each attempt's outcome (``attempts``: attempt, stage, reason,
   ``ran_query``) and ``queries_run``, for the failure screen (Issue #30). When the run has
   finished it also holds the answer (headline, summary, interpretation, table) or the
@@ -51,6 +53,7 @@ from pydantic import BaseModel, Field
 
 from app.audit.events import AuditStore
 from app.pipeline.evidence import build_evidence
+from app.pipeline.preview import Preview
 from app.pipeline.question import (
     MAX_ATTEMPTS,
     Clarification,
@@ -87,6 +90,7 @@ class _Run:
         self.factory = factory
         self.stage: Stage | None = None
         self.attempt: int | None = None  # the current planning attempt, from planning on
+        self.preview: dict[str, Any] | None = None  # the checked plan's preview (#36), before it runs
         self.outcome: Outcome | None = None
         self.done = threading.Event()
 
@@ -111,13 +115,21 @@ def _set_stage(run: _Run):
 def _set_attempt(run: _Run):
     def on_attempt(attempt: int) -> None:
         run.attempt = attempt
+        run.preview = None  # a new attempt's plan is not checked yet
     return on_attempt
+
+
+def _set_preview(run: _Run):
+    def on_preview(preview: Preview) -> None:
+        run.preview = preview.for_api()
+    return on_preview
 
 
 def _execute(question_id: str, question: str, factory: ProviderFactory, run: _Run) -> None:
     try:
         run.outcome = run_question(question_id, question, factory, audit=AuditStore(),
-                                   on_stage=_set_stage(run), on_attempt=_set_attempt(run))
+                                   on_stage=_set_stage(run), on_attempt=_set_attempt(run),
+                                   on_preview=_set_preview(run))
     finally:
         run.done.set()
 
@@ -126,7 +138,7 @@ def _continue(question_id: str, run: _Run, clarification: Clarification, choice:
     try:
         run.outcome = continue_question(question_id, run.question, clarification, choice, run.factory,
                                         audit=AuditStore(), on_stage=_set_stage(run),
-                                        on_attempt=_set_attempt(run))
+                                        on_attempt=_set_attempt(run), on_preview=_set_preview(run))
     finally:
         run.done.set()
 
@@ -159,10 +171,13 @@ def status(question_id: str) -> dict:
     # Read the run under the lock that select() holds while it resets it, so a poll never sees
     # a finished run whose outcome was just cleared for the next step.
     with _lock:
-        done, outcome, stage, attempt = run.done.is_set(), run.outcome, run.stage, run.attempt
+        done, outcome, stage, attempt, preview = (run.done.is_set(), run.outcome, run.stage, run.attempt,
+                                                  run.preview)
     if not done:
+        # ``preview`` (#36): the checked plan's operations, risk class, reason and extra checks, from
+        # the checking stage on; ``null`` before that. No SQL, no values, no promise of accuracy.
         return {"question_id": question_id, "state": "working", "stage": stage or "understanding",
-                "attempt": attempt, "max_attempts": MAX_ATTEMPTS}
+                "attempt": attempt, "max_attempts": MAX_ATTEMPTS, "preview": preview}
     if outcome is None:  # the run raised unexpectedly
         return {"question_id": question_id, "state": "failed", "stage": stage,
                 "failure": {"reason": "internal", "message": "Something went wrong, so there is no answer.",
@@ -202,7 +217,7 @@ def select(question_id: str, body: SelectionIn) -> dict:
         # Accept the choice once: from here the run is working again. Clear "done" before the
         # outcome, under the lock status() reads with, so no poll sees a false failure.
         run.done.clear()
-        run.outcome, run.stage, run.attempt = None, "understanding", None
+        run.outcome, run.stage, run.attempt, run.preview = None, "understanding", None, None
     _worker.submit(_continue, question_id, run, clarification, choice)
     return {"question_id": question_id}
 

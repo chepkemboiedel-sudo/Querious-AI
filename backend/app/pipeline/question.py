@@ -65,7 +65,9 @@ attempt's result is never shown: an answer is built only from the attempt that p
 the third failure the run fails with the last reason, the attempts made, and no number (H5).
 ``on_attempt`` reports the current attempt number, for "Attempt n of 3".
 
-Nothing waits for the user between validation and execution.
+Nothing waits for the user between validation and execution. ``on_preview`` gets the capability
+and risk preview (:mod:`app.pipeline.preview`, #36) after the plan is checked and before the
+answer query runs.
 """
 
 from __future__ import annotations
@@ -109,6 +111,7 @@ from app.pipeline.explain import explain_plan, summarize
 from app.pipeline.ir import PlanSchemaError
 from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
 from app.pipeline.rejection import MISSING_DATA_CODES, reject_early, suggest
+from app.pipeline.preview import Preview, build_preview
 from app.pipeline.provenance import build_provenance
 from app.pipeline.provenance import unbuildable as unbuildable_provenance
 from app.pipeline.risk import classify
@@ -309,8 +312,10 @@ class _Run:
 
     def __init__(self, question_id: str, audit: AuditStore | None,
                  on_stage: Callable[[Stage], None] | None, today: dt.date | None,
-                 on_attempt: Callable[[int], None] | None = None):
+                 on_attempt: Callable[[int], None] | None = None,
+                 on_preview: Callable[[Preview], None] | None = None):
         self.question_id = question_id
+        self.on_preview = on_preview
         self.audit = audit or AuditStore()
         self.on_stage = on_stage
         self.on_attempt = on_attempt
@@ -429,6 +434,10 @@ class _Run:
                             for d in compiled.resolved_dates],
             semantic_version=compiled.semantic_version,
         ))
+        # The capability and risk preview (RC-20, #36): sent once the plan is checked, before the
+        # answer query runs. Nothing waits for the user. A corrected plan sends a new preview.
+        if self.on_preview is not None:
+            self.on_preview(build_preview(validated, risk, attempt))
 
         # --- running (no confirmation step before this) --------------------------------------
         self.stage("running")
@@ -559,13 +568,14 @@ def run_question(
     on_stage: Callable[[Stage], None] | None = None,
     today: dt.date | None = None,
     on_attempt: Callable[[int], None] | None = None,
+    on_preview: Callable[[Preview], None] | None = None,
 ) -> Outcome:
     """Run ``question``. ``provider`` may be a factory, so a missing key is audited too.
 
     If the question has more than one meaning, the outcome holds the alternatives in
     ``clarification`` and nothing has run; call :func:`continue_question` with the choice.
     """
-    run = _Run(question_id, audit, on_stage, today, on_attempt)
+    run = _Run(question_id, audit, on_stage, today, on_attempt, on_preview)
 
     # --- understanding ------------------------------------------------------------------
     # The ambiguity check (TMP-16). PASS-THROUGH until TMP-20 (capability gate / honest
@@ -618,6 +628,7 @@ def continue_question(
     on_stage: Callable[[Stage], None] | None = None,
     today: dt.date | None = None,
     on_attempt: Callable[[int], None] | None = None,
+    on_preview: Callable[[Preview], None] | None = None,
 ) -> Outcome:
     """Go on with the meaning the user chose, after revalidating it (RC-20).
 
@@ -627,7 +638,7 @@ def continue_question(
     alternative = clarification.find(choice) if choice is not None else None
     if choice is not None and alternative is None:
         raise ValueError("That choice was not one of the alternatives offered.")
-    run = _Run(question_id, audit, on_stage, today, on_attempt)
+    run = _Run(question_id, audit, on_stage, today, on_attempt, on_preview)
     run.stage("understanding")
     if alternative is None:
         run.audit.append(ClarificationChoiceEvent(question_id=question_id, choice=None))

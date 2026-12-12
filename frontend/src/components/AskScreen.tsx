@@ -54,7 +54,11 @@ export default function AskScreen({ dataset, layer, onAsk, error, initialQuestio
           aria-invalid={emptyError || undefined}
         />
         <div className="ask-footer">
-          <span className="muted small">Press Enter to ask, Shift+Enter for a new line.</span>
+          <span className="muted small">
+            Press Enter to ask, Shift+Enter for a new line.
+            <br />
+            Operations and risk are previewed before anything runs.
+          </span>
           <button type="submit" className="primary-button">
             Ask question
             <span aria-hidden="true"> →</span>

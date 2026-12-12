@@ -117,8 +117,10 @@ def test_stage_endpoint_reports_the_current_stage(client, sample, use_mock, monk
     question_id = ask(client)
     assert reached.wait(10)
     working = client.get(f"/questions/{question_id}").json()
+    preview = working.pop("preview")  # the checked plan's preview (#36)
     assert working == {"question_id": question_id, "state": "working", "stage": "running",
                        "attempt": 1, "max_attempts": 3}
+    assert preview["attempt"] == 1 and preview["risk_class"] in {"low", "medium", "high"}
     release.set()
     assert wait(client, question_id)["state"] == "done"
 
