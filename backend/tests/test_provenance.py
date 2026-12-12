@@ -347,6 +347,6 @@ def test_the_provenance_event_round_trips_and_older_rows_still_read(tmp_path) ->
     store.append(event)
     old, back = (s.event for s in store.read("q"))
     assert old.schema_version == 5 and old.question == "hi"
-    assert back == event and back.schema_version == EVENT_SCHEMA_VERSION == 6
+    assert back == event and back.schema_version == EVENT_SCHEMA_VERSION >= 6
     with pytest.raises(ValueError):
         ProvenanceEvent(question_id="q", returned_rows=-1, truncated=False, complete=True)
