@@ -69,7 +69,9 @@ attempt's result is never shown: an answer is built only from the attempt that p
 the third failure the run fails with the last reason, the attempts made, and no number (H5).
 ``on_attempt`` reports the current attempt number, for "Attempt n of 3".
 
-Nothing waits for the user between validation and execution.
+Nothing waits for the user between validation and execution. ``on_preview`` gets the capability
+and risk preview (:mod:`app.pipeline.preview`, #36) after the plan is checked and before the
+answer query runs.
 """
 
 from __future__ import annotations
@@ -118,6 +120,8 @@ from app.pipeline.explain import explain_plan, summarize
 from app.pipeline.ir import IR_VERSION, PlanSchemaError
 from app.pipeline.planner import LLMProvider, PlannerOutputError, ProviderError, default_provider, plan_query
 from app.pipeline.rejection import MISSING_DATA_CODES, reject_early, suggest
+from app.pipeline.followups import build_follow_ups
+from app.pipeline.preview import Preview, build_preview
 from app.pipeline.provenance import build_provenance
 from app.pipeline.provenance import unbuildable as unbuildable_provenance
 from app.pipeline.risk import classify
@@ -260,6 +264,9 @@ class Answer:
     # The business terms the plan used, with their definitions from semantic_layer.yaml (H8), for
     # "How I got this" (TMP-27, Issue #6). Names and fixed text only.
     terms: tuple[dict[str, str], ...] = ()
+    # Up to three schema-validated follow-up questions (TMP-32, Issue #41): templated from the final
+    # checked plan, no model call (RC-21). Each is asked as a new question when picked.
+    follow_ups: tuple[dict[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -319,8 +326,10 @@ class _Run:
 
     def __init__(self, question_id: str, audit: AuditStore | None,
                  on_stage: Callable[[Stage], None] | None, today: dt.date | None,
-                 on_attempt: Callable[[int], None] | None = None):
+                 on_attempt: Callable[[int], None] | None = None,
+                 on_preview: Callable[[Preview], None] | None = None):
         self.question_id = question_id
+        self.on_preview = on_preview
         self.audit = audit or AuditStore()
         self.on_stage = on_stage
         self.on_attempt = on_attempt
@@ -451,6 +460,10 @@ class _Run:
                             for d in compiled.resolved_dates],
             semantic_version=compiled.semantic_version,
         ))
+        # The capability and risk preview (RC-20, #36): sent once the plan is checked, before the
+        # answer query runs. Nothing waits for the user. A corrected plan sends a new preview.
+        if self.on_preview is not None:
+            self.on_preview(build_preview(validated, risk, attempt))
 
         # --- running (no confirmation step before this) --------------------------------------
         self.stage("running")
@@ -556,6 +569,7 @@ class _Run:
             row_count=result.row_count if answered else 0,
             truncated=result.truncated,
             chosen_meaning=self.chosen_meaning,
+            follow_ups=tuple(f.for_api() for f in build_follow_ups(validated, summary.tables, semantic, question)),
         )
         answer = self.outcome.answer
         # The result summary (RC-09, #37): the answer exactly as shown, so reopening it never
@@ -615,6 +629,7 @@ def run_question(
     on_stage: Callable[[Stage], None] | None = None,
     today: dt.date | None = None,
     on_attempt: Callable[[int], None] | None = None,
+    on_preview: Callable[[Preview], None] | None = None,
 ) -> Outcome:
     """Run ``question``. ``provider`` may be a factory, so a missing key is audited too.
 
@@ -623,13 +638,15 @@ def run_question(
     """
     audit = audit or AuditStore()
     return _record_outcome(audit, _run_question(question_id, question, provider, audit=audit,
-                                                on_stage=on_stage, today=today, on_attempt=on_attempt))
+                                                on_stage=on_stage, today=today, on_attempt=on_attempt,
+                                                on_preview=on_preview))
 
 
 def _run_question(question_id: str, question: str, provider: LLMProvider | Callable[[], LLMProvider], *,
                   audit: AuditStore, on_stage: Callable[[Stage], None] | None, today: dt.date | None,
-                  on_attempt: Callable[[int], None] | None) -> Outcome:
-    run = _Run(question_id, audit, on_stage, today, on_attempt)
+                  on_attempt: Callable[[int], None] | None,
+                  on_preview: Callable[[Preview], None] | None = None) -> Outcome:
+    run = _Run(question_id, audit, on_stage, today, on_attempt, on_preview)
 
     # --- understanding ------------------------------------------------------------------
     # The ambiguity check (TMP-16). PASS-THROUGH until TMP-20 (capability gate / honest
@@ -689,6 +706,7 @@ def continue_question(
     on_stage: Callable[[Stage], None] | None = None,
     today: dt.date | None = None,
     on_attempt: Callable[[int], None] | None = None,
+    on_preview: Callable[[Preview], None] | None = None,
 ) -> Outcome:
     """Go on with the meaning the user chose, after revalidating it (RC-20).
 
@@ -701,14 +719,15 @@ def continue_question(
     audit = audit or AuditStore()
     return _record_outcome(audit, _continue_question(question_id, question, clarification, alternative,
                                                      provider, audit=audit, on_stage=on_stage, today=today,
-                                                     on_attempt=on_attempt))
+                                                     on_attempt=on_attempt, on_preview=on_preview))
 
 
 def _continue_question(question_id: str, question: str, clarification: Clarification,
                        alternative: Alternative | None, provider: LLMProvider | Callable[[], LLMProvider], *,
                        audit: AuditStore, on_stage: Callable[[Stage], None] | None, today: dt.date | None,
-                       on_attempt: Callable[[int], None] | None) -> Outcome:
-    run = _Run(question_id, audit, on_stage, today, on_attempt)
+                       on_attempt: Callable[[int], None] | None,
+                       on_preview: Callable[[Preview], None] | None = None) -> Outcome:
+    run = _Run(question_id, audit, on_stage, today, on_attempt, on_preview)
     run.stage("understanding")
     if alternative is None:
         run.audit.append(ClarificationChoiceEvent(question_id=question_id, choice=None))
