@@ -51,6 +51,13 @@ Version 6 (ADR 0005, Issue #35) adds one type, for the provenance builder (RC-19
   grouping or top-N), each source's contributing rows for a join, the returned rows and
   truncation, and whether it is complete (with what is missing).
 
+Version 7 (ADR 0006, Issue #34) adds one type, for the trust policy (RC-17, US-05):
+
+- ``trust_assessment``: one per attempt that reaches the release decision. It holds the
+  verification-support level (``high``, ``medium``, ``low`` or ``not_available``), its templated
+  reasons, what blocked it (if anything), the signals it was computed from, and the trust-policy
+  version. No percentage or score.
+
 Older rows read back with the new fields at their defaults.
 
 **Extending.** A new event type is a new model added to :data:`AuditEvent`; a new field on
@@ -80,7 +87,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
-EVENT_SCHEMA_VERSION = 6
+EVENT_SCHEMA_VERSION = 7
 
 # Same folder as the dataset (app.pipeline.storage). Read here directly because the audit
 # package does not import the pipeline (ARCHITECTURE Section 4).
@@ -242,9 +249,27 @@ class ProvenanceEvent(_EventBase):
     missing: list[str] = Field(default_factory=list)
 
 
+class TrustAssessmentEvent(_EventBase):
+    """v7: the verification-support level and why (RC-17, US-05; ADR 0006).
+
+    ``level`` is ``high``, ``medium``, ``low`` or ``not_available``; ``reasons`` are the templated
+    sentences shown with it, ending with the note that it is not a probability that the answer
+    is correct; ``blocked_by`` names the signals that made it Not available; ``signals`` are the
+    recorded inputs (interpretation, stages, attempt, each check's outcome and whether it is
+    mandatory, truncation, provenance completeness). Never a percentage or a model score (H11).
+    """
+
+    event_type: Literal["trust_assessment"] = "trust_assessment"
+    level: Literal["high", "medium", "low", "not_available"]
+    reasons: list[str] = Field(default_factory=list)
+    blocked_by: list[str] = Field(default_factory=list)
+    signals: dict[str, Any] = Field(default_factory=dict)
+    policy_version: Text
+
+
 Event = Union[QuestionEvent, PlanAttemptEvent, ErrorEvent, CheckResultEvent, CompiledQueryEvent,
               ExecutionEvent, ClarificationEvent, ClarificationChoiceEvent, RiskClassificationEvent,
-              ProvenanceEvent]
+              ProvenanceEvent, TrustAssessmentEvent]
 
 AuditEvent = Annotated[
     Event,
@@ -253,7 +278,7 @@ AuditEvent = Annotated[
 _EVENT_ADAPTER: TypeAdapter[Any] = TypeAdapter(AuditEvent)
 KNOWN_EVENT_TYPES = frozenset({"question", "plan_attempt", "error", "check_result", "compiled_query",
                                "execution", "clarification", "clarification_choice",
-                               "risk_classification", "provenance"})
+                               "risk_classification", "provenance", "trust_assessment"})
 
 
 class UnknownEvent(BaseModel):

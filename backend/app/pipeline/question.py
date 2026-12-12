@@ -55,7 +55,10 @@ plan).
 **Mandatory checks (RC-18, US-11; TMP-22, TMP-23a, TMP-23b).** The base checks run for every
 plan; the Medium- and High-risk checks run when the risk classifier makes them mandatory. A
 mandatory, built check that comes back ``unavailable``, or gives no outcome, stops the run with
-honest failure (``checks_unavailable``), no retry and no number (owner decision 5A on #32). The model is never asked to judge its own answer. Every attempt writes its own
+honest failure (``checks_unavailable``), no retry and no number (owner decision 5A on #32).
+That block, and incomplete provenance (``provenance_incomplete``, #35), now go through the trust
+policy (TMP-24, #34): every attempt that reaches the release decision records its verification
+support, and Not available blocks the answer. The model is never asked to judge its own answer. Every attempt writes its own
 ``plan_attempt``, ``compiled_query``, ``execution``, ``check_result`` and ``error`` events under
 its attempt number, and every corrected plan goes through the validator again. A failed
 attempt's result is never shown: an answer is built only from the attempt that passed. After
@@ -84,6 +87,7 @@ from app.audit.events import (
     ProvenanceEvent,
     QuestionEvent,
     RiskClassificationEvent,
+    TrustAssessmentEvent,
 )
 from app.pipeline import loader
 from app.pipeline.ambiguity import Alternative, AmbiguityOutputError, check_ambiguity, revalidate
@@ -108,6 +112,8 @@ from app.pipeline.rejection import MISSING_DATA_CODES, reject_early, suggest
 from app.pipeline.provenance import build_provenance
 from app.pipeline.provenance import unbuildable as unbuildable_provenance
 from app.pipeline.risk import classify
+from app.pipeline.trust import STAGE_CHECKS, CheckSignal, TrustSignals
+from app.pipeline.trust import assess as assess_trust
 from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_plan
 
@@ -214,6 +220,9 @@ MEDIUM_RESULT_CHECKS: MediumChecks = run_medium_checks
 
 #: The provenance builder (TMP-25, Issue #35), run for the attempt whose answer is released.
 PROVENANCE_BUILDER = build_provenance
+
+#: The trust policy (TMP-24, Issue #34): recorded signals in, verification support out.
+TRUST_POLICY = assess_trust
 
 #: The High-risk checks (TMP-23b, Issue #33), run only when mandatory for the plan. They also get
 #: the meaning the user chose on the Clarify screen, if any.
@@ -465,22 +474,46 @@ class _Run:
             message = "Failed result checks: " + "; ".join(
                 f"{c.check}: {c.detail}" if c.detail else c.check for c in failed)
             return self._signal("running", "checks", message, message)
-        missing = [c for c in outcomes if c.outcome == "unavailable" and c.check in required]
-        if missing:
-            # A mandatory check could not run: honest failure, no retry, no number (#32, 5A).
-            return fail("running", "checks_unavailable", "Mandatory checks could not run: " + "; ".join(
-                f"{c.check}: {c.detail}" if c.detail else c.check for c in missing))
-
-        # Provenance (RC-19, #35): which data the answer used, from the plan and execution
-        # metadata. Incomplete provenance stops the answer: honest failure, no retry, no number.
+        # Provenance (RC-19, #35): which data the answer used, from the plan and execution metadata.
         try:
             provenance = PROVENANCE_BUILDER(validated, compiled, result, summary)
         except Exception as exc:  # noqa: BLE001 - recorded as incomplete provenance, never dropped
             provenance = unbuildable_provenance(result, summary, type(exc).__name__)
         audit.append(ProvenanceEvent(question_id=question_id, attempt=attempt, **provenance.for_audit()))
-        if not provenance.complete:
-            return fail("running", "provenance_incomplete",
-                        "Provenance is incomplete: " + ", ".join(provenance.missing) + ".")
+
+        # Verification support (RC-17, #34): from the recorded signals only. Not available blocks
+        # the answer: honest failure, no retry, no number (#32 5A; #35).
+        produced = {c.check: c for c in outcomes}
+        signals = TrustSignals(
+            interpretation="chosen" if interpretation is not None else "clear",
+            validated=True, compiled=True, executed=True, attempt=attempt,
+            checks=tuple(
+                [CheckSignal(c.check, "passed", c.mandatory) for c in risk.checks if c.check in STAGE_CHECKS]
+                # A mandatory check that is not built yet is logged as not run and does not block
+                # (owner decision on #31 and 5A on #32): it counts as mandatory only when built.
+                + [CheckSignal(c.check, produced[c.check].outcome if c.check in produced else "not_run",
+                               c.check in required, produced[c.check].detail if c.check in produced else None)
+                   for c in risk.checks if c.check not in STAGE_CHECKS and (c.mandatory or c.check in produced)]
+                + [CheckSignal(o.check, o.outcome, False, o.detail) for o in outcomes
+                   if o.check not in {c.check for c in risk.checks}]),
+            truncated=result.truncated,
+            provenance_complete=provenance.complete,
+            provenance_missing=tuple(provenance.missing))
+        trust = TRUST_POLICY(signals)
+        audit.append(TrustAssessmentEvent(
+            question_id=question_id, attempt=attempt, level=trust.level, reasons=list(trust.reasons),
+            blocked_by=list(trust.blocked_by), signals=signals.for_audit(), policy_version=trust.policy_version))
+        if not trust.released:
+            if "unavailable_checks" in trust.blocked_by:
+                # Named from the signals that blocked it, so a check that gave no outcome is named too.
+                missing = [c for c in signals.checks if c.mandatory and c.outcome in ("unavailable", "not_run")]
+                return fail("running", "checks_unavailable", "Mandatory checks could not run: " + "; ".join(
+                    f"{c.check}: {c.detail}" if c.detail else f"{c.check}: not run" for c in missing))
+            if "provenance" in trust.blocked_by:
+                return fail("running", "provenance_incomplete",
+                            "Provenance is incomplete: " + ", ".join(provenance.missing) + ".")
+            return fail("running", "checks", "Verification support is not available: "
+                        + ", ".join(trust.blocked_by) + ".")
 
         explanation = explain_plan(validated, compiled)
         text = summarize(validated, compiled, result)

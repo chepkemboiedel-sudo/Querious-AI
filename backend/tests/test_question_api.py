@@ -99,7 +99,7 @@ def test_no_step_waits_for_confirmation_between_validation_and_execution(sample)
     outcome = run_question("q-no-pause", "Which cities?", MockProvider([CLEAR, PLAN]))
     assert outcome.answer is not None
     assert event_types("q-no-pause") == ["question", "clarification", "plan_attempt", "risk_classification", "compiled_query",
-                                        "execution"] + ["check_result"] * 7 + ["provenance"]  # provenance (#35); 3 base + 3 Medium (#32) + join_cardinality (#33; a grouped term needs no reconciliation)
+                                        "execution"] + ["check_result"] * 7 + ["provenance", "trust_assessment"]  # provenance (#35); 3 base + 3 Medium (#32) + join_cardinality (#33; a grouped term needs no reconciliation)
 
 
 def test_stage_endpoint_reports_the_current_stage(client, sample, use_mock, monkeypatch) -> None:
@@ -131,7 +131,7 @@ def test_every_step_writes_audit_events_with_plan_sql_model_and_fingerprint(clie
     wait(client, question_id)
     events = {s.event.event_type: s.event for s in AuditStore().read(question_id)}
     assert list(events) == ["question", "clarification", "plan_attempt", "risk_classification", "compiled_query",
-                            "execution", "check_result", "provenance"]
+                            "execution", "check_result", "provenance", "trust_assessment"]
     assert events["question"].dataset_fingerprint == loader.active_dataset().fingerprint
     assert events["plan_attempt"].model == "mock-model"
     assert events["plan_attempt"].prompt_version
@@ -283,7 +283,7 @@ def test_events_endpoint_returns_the_audit_trail_after_the_run(client, sample, u
     wait(client, question_id)
     body = client.get(f"/questions/{question_id}/events").json()
     assert [e["event_type"] for e in body["events"]] == ["question", "clarification", "plan_attempt",
-                                                         "risk_classification", "compiled_query", "execution"] + ["check_result"] * 7 + ["provenance"]
+                                                         "risk_classification", "compiled_query", "execution"] + ["check_result"] * 7 + ["provenance", "trust_assessment"]
     assert [e["sequence"] for e in body["events"]] == sorted(e["sequence"] for e in body["events"])
 
 
