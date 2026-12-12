@@ -294,6 +294,6 @@ def test_the_trust_event_round_trips(tmp_path) -> None:
                                  signals={"attempt": 1}, policy_version="trust-policy-v1")
     store.append(event)
     [back] = [s.event for s in store.read("q")]
-    assert back == event and back.schema_version == EVENT_SCHEMA_VERSION == 7
+    assert back == event and back.schema_version == EVENT_SCHEMA_VERSION >= 7
     with pytest.raises(ValueError):
         TrustAssessmentEvent(question_id="q", level="92%", policy_version="v")

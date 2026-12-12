@@ -131,7 +131,7 @@ def test_early_rejections_stop_at_understanding_and_run_nothing(sample, executio
     assert mock.calls == []  # not even the ambiguity check: the rules come first
     execution_spy.assert_nothing_ran()  # US-07: zero executions
     logged = events("q-reject")
-    assert [e.event_type for e in logged] == ["question", "error"]  # audited; nothing compiled
+    assert [e.event_type for e in logged] == ["question", "error", "outcome"]  # audited; nothing compiled
     assert logged[1].stage == "understanding" and kind in logged[1].message
 
 
@@ -334,6 +334,7 @@ def test_every_rejection_and_failure_is_audited(sample) -> None:
         outcome = run_question(question_id, text, mock)
         assert outcome.failure is not None
         logged = events(question_id)
-        assert logged[0].event_type == "question" and logged[-1].event_type == "error"
+        errors = [e for e in logged if e.event_type == "error"]
+        assert logged[0].event_type == "question" and logged[-1].event_type == "outcome"
         # The failure's own classification is recorded, not only the steps before it.
-        assert expected[question_id] in logged[-1].message
+        assert expected[question_id] in errors[-1].message
