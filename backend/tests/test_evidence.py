@@ -198,6 +198,11 @@ def test_no_percentage_or_confidence_appears_in_the_evidence(client, sample, moc
     assert all("%" not in label for label in CHECK_LABELS.values())
 
 
+def test_a_check_outside_the_registry_is_not_shown_as_required_for_every_query() -> None:
+    assert evidence_module._group("not_a_registry_check") == "other"
+    assert {key for key, _ in GROUP_TITLES} == {"all", "medium", "high", "other"}
+
+
 def test_every_registry_check_has_a_plain_name() -> None:
     assert {e.check for e in risk.REGISTRY} <= set(CHECK_LABELS)
 

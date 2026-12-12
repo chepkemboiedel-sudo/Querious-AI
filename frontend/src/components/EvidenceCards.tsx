@@ -141,10 +141,7 @@ function HowDetails({ how, data, answer, evidence }: { how: HowIGotThis; data: D
           <pre className="sql" data-testid="executed-sql">
             {how.sql}
           </pre>
-          <p className="muted small">
-            Compiled from the validated plan, not written by the AI. Read from the audit record of attempt{" "}
-            {evidence.attempt}.
-          </p>
+          <p className="muted small">Compiled from the validated plan, not written by the AI.</p>
         </div>
       )}
       <dl className="data-used">
@@ -169,6 +166,14 @@ function HowDetails({ how, data, answer, evidence }: { how: HowIGotThis; data: D
             <dd>{data.fingerprint}</dd>
           </div>
         )}
+        <div>
+          <dt>Audit record</dt>
+          <dd data-testid="audit-record">
+            Question {evidence.record.question_id}, attempt {evidence.record.attempt}
+            {evidence.record.sequence !== null ? `, event ${evidence.record.sequence}` : ""}, recorded{" "}
+            {evidence.record.recorded_at}
+          </dd>
+        </div>
         <div>
           <dt>Policies</dt>
           <dd>
@@ -230,9 +235,15 @@ export default function EvidenceCards({ questionId, answer }: { questionId: stri
   );
 }
 
-/** The Verification support card on the failure screen: Not available, never a score (RC-17). */
+/**
+ * The Verification support card on the failure screen (prototype screen 7, failure state): Not
+ * available, never a score (RC-17). When the run recorded a Not available trust assessment, its
+ * reasons and note are shown as recorded. When none was recorded (the run stopped before a query
+ * ran), a fixed line says so instead: no level is presented as recorded.
+ */
 export function NotAvailableCard({ questionId }: { questionId: string }) {
   const loaded = useEvidence(questionId);
+  if (loaded.state === "loading") return null;
   const verification =
     loaded.state === "ready" && loaded.evidence?.verification.level === "not_available" ? loaded.evidence.verification : null;
   return (
@@ -250,7 +261,13 @@ export function NotAvailableCard({ questionId }: { questionId: string }) {
           ))}
         </ul>
       )}
-      {verification?.note && <p className="muted small">{verification.note}</p>}
+      {verification ? (
+        verification.note && <p className="muted small">{verification.note}</p>
+      ) : (
+        <p className="muted small" data-testid="not-assessed">
+          No answer was released, so no verification support was assessed.
+        </p>
+      )}
     </section>
   );
 }

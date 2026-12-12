@@ -47,7 +47,7 @@ _OUTCOME_LABELS = {"passed": "Passed", "warning": "Warning", "failed": "Failed",
 
 #: The risk groups of "How I got this", in order, from the registry's classes (RC-18).
 GROUP_TITLES = (("all", "Required for every query"), ("medium", "Added for Medium and High risk"),
-                ("high", "Added for High risk"))
+                ("high", "Added for High risk"), ("other", "Other recorded checks"))
 
 _OPS = {"=": "is", "!=": "is not", "<": "is less than", "<=": "is at most", ">": "is more than",
         ">=": "is at least", "in": "is one of"}
@@ -59,7 +59,7 @@ def _group(check: str) -> str:
             if "low" in entry.classes:
                 return "all"
             return "medium" if "medium" in entry.classes else "high"
-    return "all"
+    return "other"  # not in the registry: never shown as required for every query
 
 
 def _literal(value: Any) -> str:

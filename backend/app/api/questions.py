@@ -31,7 +31,9 @@ RC-09, RC-11, RC-20, US-03, US-04; H7; AR-12.
   a run that stopped before a query ran). SQL reaches the browser only here, after it ran, and
   the browser shows it only inside "How I got this" (RC-13, POLICY P-3).
 
-The API reaches the pipeline only through :func:`app.pipeline.question.run_question`.
+The API runs the pipeline only through :func:`app.pipeline.question.run_question` (and
+:func:`~app.pipeline.question.continue_question`), and builds screen 7's evidence from the audit
+log with :func:`app.pipeline.evidence.build_evidence`, which runs nothing.
 Runs are kept in memory for polling; the audit log is the lasting record (H10, H12).
 """
 

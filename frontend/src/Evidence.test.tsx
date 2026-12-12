@@ -61,6 +61,7 @@ function evidence(level: Evidence["verification"]["level"], label: string, reaso
           checks: [
             { check: "schema_validation", name: "The plan matches the schema and the business definitions", outcome: "passed", outcome_label: "Passed", mandatory: true, detail: null },
             { check: "read_only_safety", name: "The query is a single read-only SELECT", outcome: "passed", outcome_label: "Passed", mandatory: true, detail: null },
+            { check: "impossible_percentage", name: "No percentage is below 0 or above 100", outcome: "passed", outcome_label: "Passed", mandatory: false, detail: null },
           ],
         },
         {
@@ -130,10 +131,32 @@ describe("Issue #6: the Verification support card", () => {
       failure: { reason: "provenance_incomplete", message: "There is no answer to show.", tried: ["understanding", "planning", "checking", "running"] },
     };
     render(<FailureScreen question="Total?" status={status} onRephrase={() => {}} onTryAgain={() => {}} onAsk={() => {}} onSeeData={() => {}} />);
-    const card = screen.getByRole("region", { name: "Verification support" });
+    const card = await screen.findByRole("region", { name: "Verification support" });
     expect(within(card).getByTestId("support-level")).toHaveTextContent("Not available");
-    expect(await within(card).findByText(reasons[0])).toBeInTheDocument();
+    expect(within(card).getByText(reasons[0])).toBeInTheDocument();
+    expect(within(card).getByText(NOTE)).toBeInTheDocument();
+    expect(within(card).queryByTestId("not-assessed")).toBeNull();
     expect(card.textContent).not.toMatch(/\d/);
+  });
+
+  it("on a failure with no recorded assessment, says none was assessed and presents no recorded reasons", async () => {
+    mockApi({ "GET /questions/q2/evidence": { body: { question_id: "q2", evidence: null } } });
+    const status: Extract<QuestionStatus, { state: "failed" }> = {
+      question_id: "q2",
+      state: "failed",
+      stage: "planning",
+      attempt: 3,
+      max_attempts: 3,
+      attempts: [1, 2, 3].map((n) => ({ attempt: n, stage: "planning" as const, reason: "plan_invalid", ran_query: false })),
+      queries_run: 0,
+      failure: { reason: "plan_invalid", message: "The plan could not be checked.", tried: ["understanding", "planning"] },
+    };
+    render(<FailureScreen question="Total?" status={status} onRephrase={() => {}} onTryAgain={() => {}} onAsk={() => {}} onSeeData={() => {}} />);
+    expect(screen.queryByRole("region", { name: "Verification support" })).toBeNull(); // nothing before the record loads
+    const card = await screen.findByRole("region", { name: "Verification support" });
+    expect(within(card).getByTestId("not-assessed")).toHaveTextContent("no verification support was assessed");
+    expect(within(card).queryByRole("list")).toBeNull();
+    expect(within(card).queryByText(NOTE)).toBeNull();
   });
 
   it("shows no placeholder when nothing was recorded", async () => {
@@ -183,6 +206,7 @@ describe("Issue #6: the Data used card and How I got this", () => {
     expect(within(d.getByTestId("checks-all")).getByRole("heading", { name: "Required for every query" })).toBeInTheDocument();
     expect(within(d.getByTestId("checks-high")).getByText("Warning")).toBeInTheDocument();
     expect(d.getByText("orders: 1,118 rows · customers: 402 rows")).toBeInTheDocument();
+    expect(d.getByTestId("audit-record")).toHaveTextContent("Question q1, attempt 1, event 14, recorded 2026-12-12T04:00:00+00:00");
   });
 
   it("shows the SQL and provenance exactly as in the audit record", async () => {
@@ -204,7 +228,9 @@ describe("Issue #6: no confidence percentage anywhere", () => {
     const { container } = show(ev);
     fireEvent.click(await screen.findByRole("button", { name: "How I got this" }));
     const text = container.textContent ?? "";
-    expect(text).not.toMatch(/%|confidence|accuracy|percent/i);
+    // "percentage" may appear only as the name of the impossible-percentage data check.
+    expect(text).toContain("No percentage is below 0 or above 100");
+    expect(text).not.toMatch(/%|confidence|accuracy|\d\s*per ?cent/i);
   });
 });
 
