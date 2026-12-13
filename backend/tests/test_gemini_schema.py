@@ -55,7 +55,10 @@ def test_every_const_becomes_a_one_value_enum_and_no_discriminator_is_left(name)
     assert not any("discriminator" in node for _, node in _walk(sent))
     sent_nodes = dict(_walk(sent))
     for path, value in _consts(original):
-        assert sent_nodes[path]["enum"] == [value], path
+        if isinstance(value, str):
+            assert sent_nodes[path]["enum"] == [value], path
+        else:  # e.g. ir_version: dropped, not sent as a number enum; validation still checks it
+            assert "enum" not in sent_nodes[path] and "const" not in sent_nodes[path], path
 
 
 @pytest.mark.parametrize("name", sorted(REAL_SCHEMAS))
@@ -76,12 +79,26 @@ def test_the_callers_schema_is_not_changed() -> None:
 
 
 def test_a_property_named_const_or_discriminator_is_kept() -> None:
-    schema = {"type": "object", "properties": {"const": {"type": "string"}, "discriminator": {"const": 1}},
+    schema = {"type": "object", "properties": {"const": {"type": "string"}, "discriminator": {"const": "x"}},
               "$defs": {"const": {"type": "integer"}}}
     sent = gemini_schema(schema)
     assert sent["properties"]["const"] == {"type": "string"}
-    assert sent["properties"]["discriminator"] == {"enum": [1]}
+    assert sent["properties"]["discriminator"] == {"enum": ["x"]}
     assert sent["$defs"]["const"] == {"type": "integer"}
+
+
+def test_no_number_enum_is_sent() -> None:
+    """The plan's ir_version is const 1; a number enum might make Gemini refuse every call."""
+    sent = gemini_schema(plan_json_schema())
+    for _, node in _walk(sent):
+        assert all(isinstance(v, str) for v in node.get("enum", [])), node
+    assert sent["properties"]["ir_version"].get("type") == "integer"
+
+
+def test_data_values_are_copied_unchanged() -> None:
+    schema = {"type": "object", "default": {"const": "a", "discriminator": {}}, "examples": [{"const": 1}],
+              "enum": [{"const": 2}]}
+    assert gemini_schema(schema) == schema
 
 
 def test_everything_else_is_kept() -> None:
@@ -101,7 +118,7 @@ class _Fake:
             {"candidates": [{"content": {"parts": [{"text": '{"x": 1}'}]}}]}).encode())
 
 
-def test_the_provider_sends_the_adapted_schema(monkeypatch) -> None:
+def test_the_provider_sends_the_adapted_schema() -> None:
     fake = _Fake()
     provider = GeminiProvider("test-key", "gemini-test", transport=fake)
     provider.complete_json("hello", plan_json_schema())
