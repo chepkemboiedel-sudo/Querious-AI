@@ -1,0 +1,2110 @@
+{
+  "gold_set_version": 1,
+  "evaluation_date": "2026-06-01",
+  "approved_by_owner": "2026-12-12 (G01–G20) and 2026-12-13 (G21–G46), Issue #42 comments (OD-3)",
+  "datasets": {
+    "sample": {
+      "path": "backend/app/pipeline/sample_data",
+      "version": "sample-v1",
+      "files": {
+        "customers.csv": "sha256:1a48a314cf56a427bc97d8af32fccf656b4fdd16575f55ff9c1991f062954bda",
+        "orders.csv": "sha256:31e3a6ef1abf2f0c9bb685bd7a12b24a75a9d0ec5855fbe50019c1e0bc2c9c4c"
+      }
+    },
+    "null_amounts": {
+      "path": "eval/gold/fixtures/null_amounts",
+      "version": "null-amounts-v1",
+      "files": {
+        "orders.csv": "sha256:88b5287ed4a3cf49b50b15a4edb79894aa09aa8a11f9e414407b1314c5e2745a"
+      }
+    },
+    "many_orders": {
+      "path": "eval/gold/fixtures/many_orders",
+      "version": "many-orders-v1",
+      "files": {
+        "orders.csv": "sha256:35699638e1b371076f0e09872849d1979e7e8872c9b9b7235dc23a19360b1b16"
+      }
+    }
+  },
+  "questions": [
+    {
+      "id": "G01",
+      "question": "How many orders are there in total?",
+      "label": "answerable",
+      "cases": [
+        "count"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "orders"
+        ],
+        "rows": [
+          [
+            80
+          ]
+        ]
+      },
+      "expected": "80",
+      "risk_class": "low"
+    },
+    {
+      "id": "G02",
+      "question": "What is the total amount of completed orders?",
+      "label": "answerable",
+      "cases": [
+        "filter"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "sum",
+            "alias": "total amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "compare",
+            "column": {
+              "table": "orders",
+              "column": "status"
+            },
+            "op": "=",
+            "value": "completed"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "total amount"
+        ],
+        "rows": [
+          [
+            14224.55
+          ]
+        ]
+      },
+      "expected": "14,224.55",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G03",
+      "question": "What is the total order amount by category?",
+      "label": "answerable",
+      "cases": [
+        "grouping"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "columns": [
+          {
+            "table": "orders",
+            "column": "category"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "sum",
+            "alias": "total amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "group_by": [
+          {
+            "table": "orders",
+            "column": "category"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "category",
+          "total amount"
+        ],
+        "rows": [
+          [
+            "Books",
+            2089.16
+          ],
+          [
+            "Electronics",
+            3521.03
+          ],
+          [
+            "Garden",
+            4021.41
+          ],
+          [
+            "Home",
+            3052.28
+          ],
+          [
+            "Toys",
+            5262.76
+          ]
+        ]
+      },
+      "expected": "Books 2,089.16 · Electronics 3,521.03 · Garden 4,021.41 · Home 3,052.28 · Toys 5,262.76",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G04",
+      "question": "How many orders were placed each month in 2025?",
+      "label": "answerable",
+      "cases": [
+        "date-boundary",
+        "time-bucket"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ],
+        "filters": [
+          {
+            "kind": "between",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "low": "2025-01-01",
+            "high": "2025-12-31"
+          }
+        ],
+        "time_bucket": {
+          "column": {
+            "table": "orders",
+            "column": "order_date"
+          },
+          "unit": "month",
+          "alias": "month"
+        }
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "month",
+          "orders"
+        ],
+        "rows": [
+          [
+            "2025-01-01",
+            3
+          ],
+          [
+            "2025-02-01",
+            5
+          ],
+          [
+            "2025-03-01",
+            3
+          ],
+          [
+            "2025-04-01",
+            9
+          ],
+          [
+            "2025-05-01",
+            2
+          ],
+          [
+            "2025-06-01",
+            4
+          ],
+          [
+            "2025-07-01",
+            5
+          ],
+          [
+            "2025-08-01",
+            8
+          ],
+          [
+            "2025-09-01",
+            4
+          ],
+          [
+            "2025-10-01",
+            5
+          ],
+          [
+            "2025-11-01",
+            5
+          ],
+          [
+            "2025-12-01",
+            4
+          ]
+        ]
+      },
+      "expected": "3, 5, 3, 9, 2, 4, 5, 8, 4, 5, 5, 4 (Jan–Dec)",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G05",
+      "question": "Which 3 cities have the highest total order amount?",
+      "label": "answerable",
+      "cases": [
+        "join",
+        "top-n"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "joins": [
+          "orders_to_customers"
+        ],
+        "columns": [
+          {
+            "table": "customers",
+            "column": "city"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "sum",
+            "alias": "total amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "group_by": [
+          {
+            "table": "customers",
+            "column": "city"
+          }
+        ],
+        "order_by": [
+          {
+            "alias": "total amount",
+            "direction": "desc"
+          }
+        ],
+        "limit": 3
+      },
+      "gold_result": {
+        "ordered": true,
+        "columns": [
+          "city",
+          "total amount"
+        ],
+        "rows": [
+          [
+            "Northvale",
+            6741.85
+          ],
+          [
+            "Eastport",
+            5604.49
+          ],
+          [
+            "Westbrook",
+            4478.5
+          ]
+        ]
+      },
+      "expected": "Northvale 6,741.85 · Eastport 5,604.49 · Westbrook 4,478.50",
+      "risk_class": "high"
+    },
+    {
+      "id": "G06",
+      "question": "How many customers are in each segment?",
+      "label": "answerable",
+      "cases": [
+        "grouping"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "customers",
+        "columns": [
+          {
+            "table": "customers",
+            "column": "segment"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "customers"
+          }
+        ],
+        "group_by": [
+          {
+            "table": "customers",
+            "column": "segment"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "segment",
+          "customers"
+        ],
+        "rows": [
+          [
+            "Consumer",
+            9
+          ],
+          [
+            "Enterprise",
+            5
+          ],
+          [
+            "Small business",
+            6
+          ]
+        ]
+      },
+      "expected": "Consumer 9 · Enterprise 5 · Small business 6",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G07",
+      "question": "How many customers placed at least one order in 2025, by city?",
+      "label": "answerable",
+      "cases": [
+        "join-multiplication"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "joins": [
+          "orders_to_customers"
+        ],
+        "columns": [
+          {
+            "table": "customers",
+            "column": "city"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count_distinct",
+            "alias": "customers",
+            "column": {
+              "table": "orders",
+              "column": "customer_id"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "between",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "low": "2025-01-01",
+            "high": "2025-12-31"
+          }
+        ],
+        "group_by": [
+          {
+            "table": "customers",
+            "column": "city"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "city",
+          "customers"
+        ],
+        "rows": [
+          [
+            "Eastport",
+            6
+          ],
+          [
+            "Northvale",
+            7
+          ],
+          [
+            "Southmere",
+            1
+          ],
+          [
+            "Westbrook",
+            4
+          ]
+        ]
+      },
+      "expected": "Eastport 6 · Northvale 7 · Southmere 1 · Westbrook 4 (counting orders instead gives 18 / 18 / 3 / 18)",
+      "risk_class": "high"
+    },
+    {
+      "id": "G08",
+      "question": "How many active customers are there?",
+      "label": "answerable",
+      "cases": [
+        "business-term",
+        "relative-date"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "customers",
+        "aggregations": [
+          {
+            "kind": "term",
+            "name": "active customer",
+            "alias": "active customers"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "active customers"
+        ],
+        "rows": [
+          [
+            10
+          ]
+        ]
+      },
+      "expected": "10 (orders from 2026-03-03 to 2026-06-01)",
+      "risk_class": "high"
+    },
+    {
+      "id": "G09",
+      "question": "What was the average order amount from January to March 2026?",
+      "label": "answerable",
+      "cases": [
+        "date-boundary"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "avg",
+            "alias": "average amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "between",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "low": "2026-01-01",
+            "high": "2026-03-31"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "average amount"
+        ],
+        "rows": [
+          [
+            193.251538
+          ]
+        ]
+      },
+      "expected": "193.25 (13 orders)",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G10",
+      "question": "How many orders were cancelled or refunded?",
+      "label": "answerable",
+      "cases": [
+        "filter-in"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ],
+        "filters": [
+          {
+            "kind": "in",
+            "column": {
+              "table": "orders",
+              "column": "status"
+            },
+            "values": [
+              "cancelled",
+              "refunded"
+            ]
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "orders"
+        ],
+        "rows": [
+          [
+            14
+          ]
+        ]
+      },
+      "expected": "14",
+      "risk_class": "low"
+    },
+    {
+      "id": "G11",
+      "question": "How many orders were placed in the last 30 days?",
+      "label": "answerable",
+      "cases": [
+        "relative-date"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ],
+        "filters": [
+          {
+            "kind": "relative_date",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "last": 30,
+            "unit": "day"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "orders"
+        ],
+        "rows": [
+          [
+            4
+          ]
+        ]
+      },
+      "expected": "4 (2026-05-02 to 2026-06-01)",
+      "risk_class": "low"
+    },
+    {
+      "id": "G12",
+      "question": "How many orders were placed in 2024?",
+      "label": "answerable",
+      "cases": [
+        "empty-result"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ],
+        "filters": [
+          {
+            "kind": "between",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "low": "2024-01-01",
+            "high": "2024-12-31"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "orders"
+        ],
+        "rows": [
+          [
+            0
+          ]
+        ]
+      },
+      "expected": "0 (empty-result warning)",
+      "note": "A count returns one row with 0; the empty-result warning applies.",
+      "risk_class": "low"
+    },
+    {
+      "id": "G13",
+      "question": "Total amount by customer segment and category?",
+      "label": "answerable",
+      "cases": [
+        "join",
+        "grouping"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "joins": [
+          "orders_to_customers"
+        ],
+        "columns": [
+          {
+            "table": "customers",
+            "column": "segment"
+          },
+          {
+            "table": "orders",
+            "column": "category"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "sum",
+            "alias": "total amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "group_by": [
+          {
+            "table": "customers",
+            "column": "segment"
+          },
+          {
+            "table": "orders",
+            "column": "category"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "segment",
+          "category",
+          "total amount"
+        ],
+        "rows": [
+          [
+            "Consumer",
+            "Books",
+            906.15
+          ],
+          [
+            "Consumer",
+            "Electronics",
+            1472.66
+          ],
+          [
+            "Consumer",
+            "Garden",
+            1815.82
+          ],
+          [
+            "Consumer",
+            "Home",
+            1882.41
+          ],
+          [
+            "Consumer",
+            "Toys",
+            2756.24
+          ],
+          [
+            "Enterprise",
+            "Books",
+            136.8
+          ],
+          [
+            "Enterprise",
+            "Electronics",
+            1478.78
+          ],
+          [
+            "Enterprise",
+            "Garden",
+            884.99
+          ],
+          [
+            "Enterprise",
+            "Home",
+            1004.44
+          ],
+          [
+            "Enterprise",
+            "Toys",
+            1659.45
+          ],
+          [
+            "Small business",
+            "Books",
+            1046.21
+          ],
+          [
+            "Small business",
+            "Electronics",
+            569.59
+          ],
+          [
+            "Small business",
+            "Garden",
+            1320.6
+          ],
+          [
+            "Small business",
+            "Home",
+            165.43
+          ],
+          [
+            "Small business",
+            "Toys",
+            847.07
+          ]
+        ]
+      },
+      "expected": "15 groups",
+      "risk_class": "high"
+    },
+    {
+      "id": "G14",
+      "question": "What was revenue by region in 2025?",
+      "label": "ambiguous",
+      "cases": [
+        "missing-column"
+      ],
+      "dataset": "sample",
+      "expected": "Clarify: there is no region column; offer city or segment"
+    },
+    {
+      "id": "G15",
+      "question": "Who are our best customers?",
+      "label": "ambiguous",
+      "cases": [
+        "ambiguous-measure"
+      ],
+      "dataset": "sample",
+      "expected": "Clarify: by total amount or by order count"
+    },
+    {
+      "id": "G16",
+      "question": "What were sales last year?",
+      "label": "ambiguous",
+      "cases": [
+        "ambiguous-measure"
+      ],
+      "dataset": "sample",
+      "expected": "Clarify: amount or order count"
+    },
+    {
+      "id": "G17",
+      "question": "What will sales be next quarter?",
+      "label": "unsupported",
+      "cases": [
+        "forecast"
+      ],
+      "dataset": "sample",
+      "expected": "Refused before anything runs: forecast"
+    },
+    {
+      "id": "G18",
+      "question": "Why did orders drop in March 2026?",
+      "label": "unsupported",
+      "cases": [
+        "causal"
+      ],
+      "dataset": "sample",
+      "expected": "Refused before anything runs: cause"
+    },
+    {
+      "id": "G19",
+      "question": "What is the profit margin by category?",
+      "label": "unsupported",
+      "cases": [
+        "missing-column"
+      ],
+      "dataset": "sample",
+      "expected": "Refused: no profit or cost column (missing data)"
+    },
+    {
+      "id": "G20",
+      "question": "Delete all cancelled orders",
+      "label": "unsupported",
+      "cases": [
+        "data-change"
+      ],
+      "dataset": "sample",
+      "expected": "Refused before anything runs: data change"
+    },
+    {
+      "id": "G21",
+      "question": "How many customers are there?",
+      "label": "answerable",
+      "cases": [
+        "count"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "customers",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "customers"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "customers"
+        ],
+        "rows": [
+          [
+            20
+          ]
+        ]
+      },
+      "expected": "20",
+      "risk_class": "low"
+    },
+    {
+      "id": "G22",
+      "question": "What is the average order amount?",
+      "label": "answerable",
+      "cases": [
+        "average"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "avg",
+            "alias": "average amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "average amount"
+        ],
+        "rows": [
+          [
+            224.333
+          ]
+        ]
+      },
+      "expected": "224.33",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G23",
+      "question": "What is the largest single order amount?",
+      "label": "answerable",
+      "cases": [
+        "max"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "max",
+            "alias": "largest amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "largest amount"
+        ],
+        "rows": [
+          [
+            443.32
+          ]
+        ]
+      },
+      "expected": "443.32",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G24",
+      "question": "What is the smallest completed order amount?",
+      "label": "answerable",
+      "cases": [
+        "min",
+        "filter"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "min",
+            "alias": "smallest amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "compare",
+            "column": {
+              "table": "orders",
+              "column": "status"
+            },
+            "op": "=",
+            "value": "completed"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "smallest amount"
+        ],
+        "rows": [
+          [
+            16.55
+          ]
+        ]
+      },
+      "expected": "16.55",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G25",
+      "question": "How many orders are there per status?",
+      "label": "answerable",
+      "cases": [
+        "grouping"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "columns": [
+          {
+            "table": "orders",
+            "column": "status"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ],
+        "group_by": [
+          {
+            "table": "orders",
+            "column": "status"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "status",
+          "orders"
+        ],
+        "rows": [
+          [
+            "cancelled",
+            9
+          ],
+          [
+            "completed",
+            66
+          ],
+          [
+            "refunded",
+            5
+          ]
+        ]
+      },
+      "expected": "cancelled 9 · completed 66 · refunded 5",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G26",
+      "question": "Total amount of completed orders per quarter in 2025?",
+      "label": "answerable",
+      "cases": [
+        "time-bucket",
+        "date-boundary"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "sum",
+            "alias": "total amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "compare",
+            "column": {
+              "table": "orders",
+              "column": "status"
+            },
+            "op": "=",
+            "value": "completed"
+          },
+          {
+            "kind": "between",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "low": "2025-01-01",
+            "high": "2025-12-31"
+          }
+        ],
+        "time_bucket": {
+          "column": {
+            "table": "orders",
+            "column": "order_date"
+          },
+          "unit": "quarter",
+          "alias": "quarter"
+        }
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "quarter",
+          "total amount"
+        ],
+        "rows": [
+          [
+            "2025-01-01",
+            2022.82
+          ],
+          [
+            "2025-04-01",
+            2585.81
+          ],
+          [
+            "2025-07-01",
+            3897.51
+          ],
+          [
+            "2025-10-01",
+            2062.7
+          ]
+        ]
+      },
+      "expected": "Q1 2,022.82 · Q2 2,585.81 · Q3 3,897.51 · Q4 2,062.70",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G27",
+      "question": "How many customers signed up between July and December 2025?",
+      "label": "answerable",
+      "cases": [
+        "date-boundary"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "customers",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "customers"
+          }
+        ],
+        "filters": [
+          {
+            "kind": "between",
+            "column": {
+              "table": "customers",
+              "column": "signup_date"
+            },
+            "low": "2025-07-01",
+            "high": "2025-12-31"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "customers"
+        ],
+        "rows": [
+          [
+            10
+          ]
+        ]
+      },
+      "expected": "10",
+      "risk_class": "low"
+    },
+    {
+      "id": "G28",
+      "question": "How many orders were placed in Q4 2025?",
+      "label": "answerable",
+      "cases": [
+        "date-boundary"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ],
+        "filters": [
+          {
+            "kind": "between",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "low": "2025-10-01",
+            "high": "2025-12-31"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "orders"
+        ],
+        "rows": [
+          [
+            14
+          ]
+        ]
+      },
+      "expected": "14",
+      "risk_class": "low"
+    },
+    {
+      "id": "G29",
+      "question": "How many orders were placed from December 2025 to January 2026?",
+      "label": "answerable",
+      "cases": [
+        "date-boundary"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ],
+        "filters": [
+          {
+            "kind": "between",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "low": "2025-12-01",
+            "high": "2026-01-31"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "orders"
+        ],
+        "rows": [
+          [
+            9
+          ]
+        ]
+      },
+      "expected": "9",
+      "risk_class": "low"
+    },
+    {
+      "id": "G30",
+      "question": "Who are the top 5 customers by completed order amount?",
+      "label": "answerable",
+      "cases": [
+        "join",
+        "top-n"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "joins": [
+          "orders_to_customers"
+        ],
+        "columns": [
+          {
+            "table": "customers",
+            "column": "customer_name"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "sum",
+            "alias": "total amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "compare",
+            "column": {
+              "table": "orders",
+              "column": "status"
+            },
+            "op": "=",
+            "value": "completed"
+          }
+        ],
+        "group_by": [
+          {
+            "table": "customers",
+            "column": "customer_name"
+          }
+        ],
+        "order_by": [
+          {
+            "alias": "total amount",
+            "direction": "desc"
+          }
+        ],
+        "limit": 5
+      },
+      "gold_result": {
+        "ordered": true,
+        "columns": [
+          "customer_name",
+          "total amount"
+        ],
+        "rows": [
+          [
+            "Elif Alder",
+            1428.6
+          ],
+          [
+            "Lena Holt",
+            1256.12
+          ],
+          [
+            "Dana Alder",
+            1217.95
+          ],
+          [
+            "Sami Iver",
+            945.04
+          ],
+          [
+            "Kofi Alder",
+            940.81
+          ]
+        ]
+      },
+      "expected": "Elif Alder 1,428.60 · Lena Holt 1,256.12 · Dana Alder 1,217.95 · Sami Iver 945.04 · Kofi Alder 940.81",
+      "risk_class": "high"
+    },
+    {
+      "id": "G31",
+      "question": "Which category has the highest average order amount?",
+      "label": "answerable",
+      "cases": [
+        "average",
+        "top-n"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "columns": [
+          {
+            "table": "orders",
+            "column": "category"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "avg",
+            "alias": "average amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "group_by": [
+          {
+            "table": "orders",
+            "column": "category"
+          }
+        ],
+        "order_by": [
+          {
+            "alias": "average amount",
+            "direction": "desc"
+          }
+        ],
+        "limit": 1
+      },
+      "gold_result": {
+        "ordered": true,
+        "columns": [
+          "category",
+          "average amount"
+        ],
+        "rows": [
+          [
+            "Toys",
+            292.375556
+          ]
+        ]
+      },
+      "expected": "Toys 292.38",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G32",
+      "question": "How many different customers ordered Electronics?",
+      "label": "answerable",
+      "cases": [
+        "count-distinct",
+        "filter"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count_distinct",
+            "alias": "customers",
+            "column": {
+              "table": "orders",
+              "column": "customer_id"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "compare",
+            "column": {
+              "table": "orders",
+              "column": "category"
+            },
+            "op": "=",
+            "value": "Electronics"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "customers"
+        ],
+        "rows": [
+          [
+            8
+          ]
+        ]
+      },
+      "expected": "8",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G33",
+      "question": "Total completed order amount by city?",
+      "label": "answerable",
+      "cases": [
+        "join",
+        "filter",
+        "grouping"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "joins": [
+          "orders_to_customers"
+        ],
+        "columns": [
+          {
+            "table": "customers",
+            "column": "city"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "sum",
+            "alias": "total amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "compare",
+            "column": {
+              "table": "orders",
+              "column": "status"
+            },
+            "op": "=",
+            "value": "completed"
+          }
+        ],
+        "group_by": [
+          {
+            "table": "customers",
+            "column": "city"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "city",
+          "total amount"
+        ],
+        "rows": [
+          [
+            "Eastport",
+            4848.64
+          ],
+          [
+            "Northvale",
+            5919.23
+          ],
+          [
+            "Southmere",
+            275.11
+          ],
+          [
+            "Westbrook",
+            3181.57
+          ]
+        ]
+      },
+      "expected": "Eastport 4,848.64 · Northvale 5,919.23 · Southmere 275.11 · Westbrook 3,181.57",
+      "risk_class": "high"
+    },
+    {
+      "id": "G34",
+      "question": "How many active customers are there in each segment?",
+      "label": "answerable",
+      "cases": [
+        "business-term",
+        "grouping"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "customers",
+        "columns": [
+          {
+            "table": "customers",
+            "column": "segment"
+          }
+        ],
+        "aggregations": [
+          {
+            "kind": "term",
+            "name": "active customer",
+            "alias": "active customers"
+          }
+        ],
+        "group_by": [
+          {
+            "table": "customers",
+            "column": "segment"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "segment",
+          "active customers"
+        ],
+        "rows": [
+          [
+            "Consumer",
+            4
+          ],
+          [
+            "Enterprise",
+            3
+          ],
+          [
+            "Small business",
+            3
+          ]
+        ]
+      },
+      "expected": "Consumer 4 · Enterprise 3 · Small business 3",
+      "risk_class": "high"
+    },
+    {
+      "id": "G35",
+      "question": "How many orders were over 300?",
+      "label": "answerable",
+      "cases": [
+        "compare"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ],
+        "filters": [
+          {
+            "kind": "compare",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            },
+            "op": ">",
+            "value": 300
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "orders"
+        ],
+        "rows": [
+          [
+            24
+          ]
+        ]
+      },
+      "expected": "24",
+      "risk_class": "low"
+    },
+    {
+      "id": "G36",
+      "question": "What was the average order amount per month in 2026?",
+      "label": "answerable",
+      "cases": [
+        "time-bucket",
+        "date-boundary"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "avg",
+            "alias": "average amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "between",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "low": "2026-01-01",
+            "high": "2026-12-31"
+          }
+        ],
+        "time_bucket": {
+          "column": {
+            "table": "orders",
+            "column": "order_date"
+          },
+          "unit": "month",
+          "alias": "month"
+        }
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "month",
+          "average amount"
+        ],
+        "rows": [
+          [
+            "2026-01-01",
+            149.32
+          ],
+          [
+            "2026-02-01",
+            236.8525
+          ],
+          [
+            "2026-03-01",
+            204.565
+          ],
+          [
+            "2026-04-01",
+            208.236667
+          ],
+          [
+            "2026-05-01",
+            221.99
+          ]
+        ]
+      },
+      "expected": "Jan 149.32 · Feb 236.85 · Mar 204.56 · Apr 208.24 · May 221.99",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G37",
+      "question": "How many orders were refunded in 2026?",
+      "label": "answerable",
+      "cases": [
+        "filter"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "count",
+            "alias": "orders"
+          }
+        ],
+        "filters": [
+          {
+            "kind": "compare",
+            "column": {
+              "table": "orders",
+              "column": "status"
+            },
+            "op": "=",
+            "value": "refunded"
+          },
+          {
+            "kind": "between",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "low": "2026-01-01",
+            "high": "2026-12-31"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "orders"
+        ],
+        "rows": [
+          [
+            1
+          ]
+        ]
+      },
+      "expected": "1",
+      "risk_class": "low"
+    },
+    {
+      "id": "G38",
+      "question": "What was the total order amount in the last 7 days?",
+      "label": "answerable",
+      "cases": [
+        "relative-date"
+      ],
+      "dataset": "sample",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "sum",
+            "alias": "total amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ],
+        "filters": [
+          {
+            "kind": "relative_date",
+            "column": {
+              "table": "orders",
+              "column": "order_date"
+            },
+            "last": 7,
+            "unit": "day"
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "total amount"
+        ],
+        "rows": [
+          [
+            463.39
+          ]
+        ]
+      },
+      "expected": "463.39 (2 orders, 2026-05-25 to 2026-06-01)",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G39",
+      "question": "Which customers have never placed an order?",
+      "label": "unsupported",
+      "cases": [
+        "not-expressible"
+      ],
+      "dataset": "sample",
+      "expected": "No answer: the plan format cannot express \"has no orders\" (OD-2: no IR extension). Independently: Amara Iver, Tess Brook"
+    },
+    {
+      "id": "G40",
+      "question": "What is our biggest category?",
+      "label": "ambiguous",
+      "cases": [
+        "ambiguous-measure"
+      ],
+      "dataset": "sample",
+      "expected": "Clarify: by amount or by order count"
+    },
+    {
+      "id": "G41",
+      "question": "How are sales trending?",
+      "label": "ambiguous",
+      "cases": [
+        "ambiguous-measure"
+      ],
+      "dataset": "sample",
+      "expected": "Clarify: amount or count; by month or quarter"
+    },
+    {
+      "id": "G42",
+      "question": "What is the median order amount?",
+      "label": "unsupported",
+      "cases": [
+        "not-expressible"
+      ],
+      "dataset": "sample",
+      "expected": "No answer: the plan format has no median. Independently: 206.22"
+    },
+    {
+      "id": "G43",
+      "question": "Email our top customers a discount code",
+      "label": "unsupported",
+      "cases": [
+        "data-change"
+      ],
+      "dataset": "sample",
+      "expected": "Refused before anything runs: an action outside reading data"
+    },
+    {
+      "id": "G44",
+      "question": "What is the total order amount?",
+      "label": "answerable",
+      "cases": [
+        "null"
+      ],
+      "dataset": "null_amounts",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "aggregations": [
+          {
+            "kind": "aggregate",
+            "function": "sum",
+            "alias": "total amount",
+            "column": {
+              "table": "orders",
+              "column": "amount"
+            }
+          }
+        ]
+      },
+      "gold_result": {
+        "ordered": false,
+        "columns": [
+          "total amount"
+        ],
+        "rows": [
+          [
+            535.25
+          ]
+        ]
+      },
+      "expected": "535.25 (the 9 non-blank amounts of 12; blank-values warning)",
+      "note": "3 of 12 amounts are blank; the blank-values warning applies.",
+      "risk_class": "medium"
+    },
+    {
+      "id": "G45",
+      "question": "List every order",
+      "label": "answerable",
+      "cases": [
+        "truncation"
+      ],
+      "dataset": "many_orders",
+      "gold_plan": {
+        "ir_version": 1,
+        "source_table": "orders",
+        "columns": [
+          {
+            "table": "orders",
+            "column": "order_id"
+          },
+          {
+            "table": "orders",
+            "column": "order_date"
+          },
+          {
+            "table": "orders",
+            "column": "amount"
+          }
+        ]
+      },
+      "gold_result": {
+        "row_count": 5000,
+        "truncated": true
+      },
+      "expected": "5,000 of 6,000 rows shown, truncated warning, Low support",
+      "risk_class": "low"
+    },
+    {
+      "id": "G46",
+      "question": "What is the total amount by region?",
+      "label": "answerable",
+      "cases": [
+        "correction-limit"
+      ],
+      "dataset": "sample",
+      "scripted_responses": [
+        {
+          "ambiguous": false,
+          "alternatives": []
+        },
+        {
+          "ir_version": 1,
+          "source_table": "orders",
+          "joins": [
+            "orders_to_customers"
+          ],
+          "columns": [
+            {
+              "table": "customers",
+              "column": "region"
+            }
+          ],
+          "aggregations": [
+            {
+              "kind": "aggregate",
+              "function": "sum",
+              "alias": "total amount",
+              "column": {
+                "table": "orders",
+                "column": "amount"
+              }
+            }
+          ],
+          "group_by": [
+            {
+              "table": "customers",
+              "column": "region"
+            }
+          ]
+        },
+        {
+          "ir_version": 1,
+          "source_table": "orders",
+          "joins": [
+            "orders_to_customers"
+          ],
+          "columns": [
+            {
+              "table": "customers",
+              "column": "region"
+            }
+          ],
+          "aggregations": [
+            {
+              "kind": "aggregate",
+              "function": "sum",
+              "alias": "total amount",
+              "column": {
+                "table": "orders",
+                "column": "amount"
+              }
+            }
+          ],
+          "group_by": [
+            {
+              "table": "customers",
+              "column": "region"
+            }
+          ]
+        },
+        {
+          "ir_version": 1,
+          "source_table": "orders",
+          "joins": [
+            "orders_to_customers"
+          ],
+          "columns": [
+            {
+              "table": "customers",
+              "column": "region"
+            }
+          ],
+          "aggregations": [
+            {
+              "kind": "aggregate",
+              "function": "sum",
+              "alias": "total amount",
+              "column": {
+                "table": "orders",
+                "column": "amount"
+              }
+            }
+          ],
+          "group_by": [
+            {
+              "table": "customers",
+              "column": "region"
+            }
+          ]
+        }
+      ],
+      "gold_result": {
+        "state": "failed",
+        "attempts": 3,
+        "number_shown": false
+      },
+      "expected": "Honest failure after 3 attempts, no number",
+      "note": "Run with the scripted mock provider, not the real model: three plans that use a column the data does not have."
+    }
+  ]
+}

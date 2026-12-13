@@ -76,6 +76,16 @@ py -3.12 backend/scripts/import_scan.py
 
 CI (`.github/workflows/ci.yml`) runs the scan, the backend tests and the frontend tests and build on every pull request into `dev`. It uses no secrets and a read-only token.
 
+## Gold set (evaluation)
+
+`eval/gold/gold_set.json` holds the 46 owner-labelled gold questions (Issue #42): the frozen two-table sample, the fixed evaluation date 2026-06-01, and for each answerable question a gold plan, gold result and risk class. Two small synthetic fixtures cover blank values and truncation. To check every gold result independently of Querious (standard library only, from the repository root):
+
+```powershell
+py -3.12 eval/gold/recompute.py
+```
+
+How the set was made and checked is in `eval/gold/METHOD.md`. `backend/tests/test_gold_set.py` runs in `pytest`.
+
 ## Supported browsers
 
 Current desktop versions of Chrome, Firefox and Edge. Mobile layouts are not supported in the MVP.
