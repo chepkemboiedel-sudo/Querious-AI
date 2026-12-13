@@ -7,6 +7,7 @@ import AskScreen from "./components/AskScreen";
 import WorkingScreen from "./components/WorkingScreen";
 import { buildSuggestions, checkAgainstSchema } from "./suggestions";
 import { SAMPLE, SAMPLE_TERMS, UPLOAD, mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -163,5 +164,23 @@ describe("Ask → Working with polling (OD-6)", () => {
     expect(screen.queryByText("In progress")).not.toBeInTheDocument();
     const text = document.body.textContent ?? "";
     expect(text).not.toMatch(/SELECT|FROM\s|ir_version|source_table/);
+  });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it("Ask passes the WCAG 2.1 A/AA scan and the keyboard check, with and without an error", async () => {
+    const { unmount } = render(<AskScreen dataset={SAMPLE} layer={SAMPLE_TERMS} onAsk={() => {}} />);
+    await expectAccessible();
+    unmount();
+    render(<AskScreen dataset={SAMPLE} layer={SAMPLE_TERMS} onAsk={() => {}} error="The server could not be reached." />);
+    await expectAccessible();
+  });
+
+  it("Working passes the WCAG 2.1 A/AA scan and the keyboard check at each stage", async () => {
+    for (const stage of ["understanding", "planning", "checking", "running"] as const) {
+      const { unmount } = render(<WorkingScreen question="Total?" status={working(stage)} onAskAnother={() => {}} />);
+      await expectAccessible();
+      unmount();
+    }
   });
 });

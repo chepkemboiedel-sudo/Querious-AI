@@ -5,6 +5,7 @@ import App from "./App";
 import type { QuestionStatus } from "./api";
 import FailureScreen, { capabilityLine, whatITried } from "./components/FailureScreen";
 import { SAMPLE, SAMPLE_TERMS, mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -278,5 +279,13 @@ describe("Provenance that could not be recorded (Issue #35)", () => {
     expect(screen.getByText("Attempt 1 · Ran a query, the data used could not be recorded")).toBeInTheDocument();
     expect(screen.getByText("The query ran, but the data it used could not be recorded.")).toBeInTheDocument();
     expect(view.container.querySelector("table")).toBeNull();
+  });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it.each(Object.keys(CASES))("No answer (%s) passes the WCAG 2.1 A/AA scan and the keyboard check", async (kind) => {
+    mockApi({});
+    renderFailure(CASES[kind]);
+    await expectAccessible();
   });
 });

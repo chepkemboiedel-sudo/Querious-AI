@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Replay } from "./api";
 import ReplayPanel from "./components/ReplayPanel";
 import { mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 const REPLAY: Replay = {
   total: 2,
@@ -106,5 +107,13 @@ describe("Screen 7: Replay correction", () => {
   it("never shows a result table for a failed attempt", async () => {
     await openReplay(CHECKS_FAILED);
     expect(screen.queryByRole("table")).toBeNull();
+  });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it("the open replay passes the WCAG 2.1 A/AA scan and the keyboard check", async () => {
+    await openReplay(REPLAY);
+    await screen.findByTestId("replay-step");
+    await expectAccessible();
   });
 });

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { SAMPLE, SAMPLE_TERMS, UPLOAD, csvFile, mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 const NO_ACTIVE = { "GET /datasets/active": { body: { dataset: null } } };
 
@@ -299,5 +300,13 @@ describe("Accessibility (RC-14)", () => {
     chooseFile(new File(["x"], "data.xlsx"));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/File not loaded\. Only \.csv files/);
+  });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it("Start passes the WCAG 2.1 A/AA scan and the keyboard check", async () => {
+    mockApi(NO_ACTIVE);
+    await openStart();
+    await expectAccessible();
   });
 });

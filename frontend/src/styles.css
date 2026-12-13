@@ -37,6 +37,11 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
+/* The teal ring is under 3:1 on the navy sidebar (WCAG 1.4.11), so the sidebar uses a light one. */
+.sidebar :focus-visible {
+  outline-color: #8fdcd3;
+}
+
 .drop:focus-within {
   outline: 3px solid var(--teal);
   outline-offset: 2px;
