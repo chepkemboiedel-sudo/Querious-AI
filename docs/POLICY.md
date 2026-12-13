@@ -46,7 +46,7 @@ Use these words in code, UI text and Issues, with these meanings.
 
 - **P-1 No number without a query.** Every value shown comes from an executed result (RC-03). If in doubt, fail honestly.
 - **P-2 Ask, don't guess.** Ambiguous questions offer 2–3 meanings. Nothing is preselected, Continue stays disabled until the user picks one, and "None of these, rephrase" runs nothing (US-04, DD-06).
-- **P-3 Show the evidence.** Every released answer shows its interpretation, terms, risk class, checks, verification support with reasons, and provenance. SQL and the raw plan appear only inside "How I got this" (RC-13).
+- **P-3 Show the evidence.** Every released answer shows its interpretation, terms, risk class, checks, verification support with reasons, and provenance. SQL and the raw plan appear only inside "How I got this" (RC-13) and "Replay correction" (RC-22: each executed attempt's SQL and each attempt's plan change, read from the audit log).
 - **P-4 Say what is supported before running.** Show operations and risk before execution. Reject forecasting, causal "why" questions, data changes and missing data early, with a reason (RC-20, US-07).
 - **P-5 Business definitions win.** Terms mean what `semantic_layer.yaml` says, not what the model assumes (RC-05).
 - **P-6 Follow-ups are new questions.** At most 3, built from templates. Each one goes through the full pipeline (RC-21).
