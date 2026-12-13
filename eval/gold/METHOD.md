@@ -10,7 +10,7 @@ The gold set is the fixed, owner-labelled list of questions the MVP is measured 
 | `null_amounts` (`null-amounts-v1`) | `fixtures/null_amounts/orders.csv` | 12 fictional orders, 3 with a blank amount (G44). |
 | `many_orders` (`many-orders-v1`) | `fixtures/many_orders/orders.csv` | 6,000 fictional orders, more than the 5,000-row limit (G45). |
 
-- Each file's SHA-256 is recorded in `gold_set.json`. `backend/tests/test_gold_set.py` fails if any file changes, so the sample stays frozen.
+- Each file's SHA-256 is recorded in `gold_set.json`, computed with line endings normalised to LF, so a Windows (CRLF) and a CI (LF) checkout give the same hash. `backend/tests/test_gold_set.py` fails if any file changes, so the sample stays frozen.
 - The two fixtures are written by `fixtures/make_fixtures.py`, which is deterministic and uses no randomness and no real data. The test checks that it reproduces them exactly.
 - The owner decided that the sample stays unchanged. The blank-value and truncation cases use these separate small files. The correction-limit case (G46) uses a scripted mock provider, not the real model.
 

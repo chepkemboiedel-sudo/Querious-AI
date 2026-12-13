@@ -7,8 +7,8 @@
       "path": "backend/app/pipeline/sample_data",
       "version": "sample-v1",
       "files": {
-        "customers.csv": "sha256:1a48a314cf56a427bc97d8af32fccf656b4fdd16575f55ff9c1991f062954bda",
-        "orders.csv": "sha256:31e3a6ef1abf2f0c9bb685bd7a12b24a75a9d0ec5855fbe50019c1e0bc2c9c4c"
+        "customers.csv": "sha256:1798a658448eaa2a5d81f1ecfc48d24d5c69713908fed3d644b09283fc2a1e8b",
+        "orders.csv": "sha256:e21ec3881a0004b20cf7285f3232a60441fc9609bec9d21218a9e810ff539259"
       }
     },
     "null_amounts": {

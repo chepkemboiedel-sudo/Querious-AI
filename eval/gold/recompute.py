@@ -155,7 +155,9 @@ def fixture_results(name: str, d: Data) -> dict[str, tuple[list[str], list[list[
 
 
 def sha256(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    """The file's SHA-256 with line endings normalised to LF, so a Windows checkout (CRLF) and CI
+    (LF) give the same frozen hash; any change to the content still changes it."""
+    return "sha256:" + hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def compute(gold: dict[str, Any]) -> dict[str, tuple[list[str], list[list[Any]]]]:
