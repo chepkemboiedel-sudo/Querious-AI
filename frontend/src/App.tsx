@@ -7,9 +7,13 @@ import {
   getActiveDataset,
   getTerms,
   pollQuestion,
+  reopenQuestion,
   type Dataset,
+  type HistoryRow,
+  type Rating,
   type QuestionStatus,
 } from "./api";
+import AnswerFeedback from "./components/AnswerFeedback";
 import AnswerScreen from "./components/AnswerScreen";
 import FollowUps from "./components/FollowUps";
 import EvidenceCards from "./components/EvidenceCards";
@@ -17,6 +21,7 @@ import AskScreen from "./components/AskScreen";
 import ClarifyScreen from "./components/ClarifyScreen";
 import DataOverview, { type TermsState } from "./components/DataOverview";
 import FailureScreen from "./components/FailureScreen";
+import HistoryScreen from "./components/HistoryScreen";
 import Sidebar, { type NavTarget } from "./components/Sidebar";
 import StartScreen from "./components/StartScreen";
 import WorkingScreen from "./components/WorkingScreen";
@@ -39,6 +44,9 @@ export default function App() {
   const [questionId, setQuestionId] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [choiceError, setChoiceError] = useState<string | undefined>();
+  const [historyNote, setHistoryNote] = useState<string | undefined>();
+  // The latest recorded rating of a reopened answer; a new answer starts unrated (Issue #40).
+  const [rating, setRating] = useState<Rating | null>(null);
   // Polling of a replaced question stops: each run gets its own controller.
   const polling = useRef<AbortController | null>(null);
 
@@ -58,6 +66,7 @@ export default function App() {
     }
     setQuestion(text);
     setQuestionId(questionId);
+    setRating(null);
     await follow(questionId, controller);
   }
 
@@ -100,6 +109,32 @@ export default function App() {
       setChoosing(false);
     }
     await follow(questionId, controller);
+  }
+
+  /**
+   * Reopen a question from History (screen 9; Issue #39): its recorded answer or failure, shown on
+   * the same screens, with its evidence and replay read from the audit log. Nothing is rerun and no
+   * AI is called (POLICY P-7).
+   */
+  async function reopen(row: HistoryRow) {
+    polling.current?.abort();
+    setHistoryNote(undefined);
+    let reopened;
+    try {
+      reopened = await reopenQuestion(row.question_id);
+    } catch (error) {
+      setHistoryNote(errorText(error));
+      return;
+    }
+    if (!reopened.status || (reopened.status.state !== "done" && reopened.status.state !== "failed")) {
+      setHistoryNote("This question was waiting for you to choose a meaning, so it has no answer. Ask it again to choose.");
+      return;
+    }
+    setQuestion(row.question);
+    setQuestionId(row.question_id);
+    setRating(reopened.record.rating);
+    setStatus(reopened.status);
+    setScreen(reopened.status.state === "done" ? "answer" : "failure");
   }
 
   /** "None of these, rephrase": record that no meaning fit (runs nothing) and go back to Ask. */
@@ -157,9 +192,17 @@ export default function App() {
     );
   }
 
-  const current: NavTarget = screen === "overview" ? "overview" : "ask";
+  const current: NavTarget = screen === "overview" ? "overview" : screen === "history" ? "history" : "ask";
   const title =
-    screen === "overview" ? "Data overview" : screen === "answer" ? "Answer" : screen === "failure" ? "No answer" : "Ask a question";
+    screen === "overview"
+      ? "Data overview"
+      : screen === "history"
+        ? "History"
+        : screen === "answer"
+          ? "Answer"
+          : screen === "failure"
+            ? "No answer"
+            : "Ask a question";
 
   return (
     <div className="workspace">
@@ -168,6 +211,7 @@ export default function App() {
         current={current}
         onNavigate={(target) => {
           if (target === "ask") setDraft("");
+          if (target === "history") setHistoryNote(undefined);
           setScreen(target);
         }}
         onChangeDataset={() => setScreen("start")}
@@ -184,6 +228,7 @@ export default function App() {
           </span>
         </header>
         {screen === "overview" && <DataOverview dataset={dataset} terms={terms} />}
+        {screen === "history" && <HistoryScreen onOpen={reopen} note={historyNote} />}
         {screen === "ask" && (
           <AskScreen
             dataset={dataset}
@@ -238,6 +283,7 @@ export default function App() {
                 setDraft(question);
                 setScreen("ask");
               }}
+              feedback={<AnswerFeedback key={status.question_id} questionId={status.question_id} initial={rating} />}
             />
             {/* Screen 6's follow-up chips (TMP-32, Issue #41): each is asked as a new question. */}
             <FollowUps followUps={status.answer.follow_ups ?? []} onAsk={ask} />

@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from app.api.datasets import router as datasets_router
 from app.api.health import router as health_router
+from app.api.history import router as history_router
 from app.api.questions import router as questions_router
 from app.api.semantic import router as semantic_router
 from app.pipeline.checks import load_config, load_high_config, load_medium_config
@@ -29,3 +30,4 @@ app.include_router(health_router)
 app.include_router(datasets_router)
 app.include_router(semantic_router)
 app.include_router(questions_router)
+app.include_router(history_router)

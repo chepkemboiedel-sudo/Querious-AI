@@ -1285,3 +1285,68 @@ td {
   background: #f6f8fa;
   border-radius: 6px;
 }
+
+/* --- Screen 9: History (Issue #39) ---------------------------------------------------- */
+
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.history-row:hover {
+  border-color: var(--accent, #0b5c57);
+}
+
+.history-main,
+.history-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.history-meta {
+  align-items: flex-end;
+}
+
+.history-question,
+.history-status {
+  font-weight: 600;
+}
+
+/* --- Screen 10: answer feedback (Issue #40) -------------------------------------------- */
+
+.answer-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* The chosen rating is marked by a heavier outline and weight, not by colour alone. */
+.answer-feedback [aria-pressed="true"] {
+  font-weight: 700;
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}

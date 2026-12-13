@@ -25,6 +25,8 @@ RC-09, RC-11, RC-20, US-03, US-04; H7; AR-12.
 - ``GET /questions/{question_id}/events`` returns the run's audit events, read from the
   audit log (ARCHITECTURE Section 4: api reads audit only). It answers only after the run
   has finished, and events never hold row values. It is the demo view of the audit trail.
+- ``POST /questions/{question_id}/feedback`` stores the user's rating of a released answer
+  (#40, POLICY P-7) as a new ``feedback`` audit event: ``correct`` or ``incorrect``.
 - ``GET /questions/{question_id}/replay`` returns the correction replay (#38), read only from the
   audit log: each attempt's stage, outcome label, error, plan change and, only when its query
   reached the database, its SQL. No model call and no query; it works after a restart too.
@@ -49,7 +51,7 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
@@ -57,6 +59,7 @@ from pydantic import BaseModel, Field
 
 from app.audit.events import AuditStore
 from app.pipeline.evidence import build_evidence
+from app.pipeline.feedback import FeedbackRefused, record_feedback
 from app.pipeline.preview import Preview
 from app.pipeline.replay import build_replay
 from app.pipeline.question import (
@@ -81,6 +84,14 @@ def get_provider_factory() -> ProviderFactory:
 
 class QuestionIn(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
+
+
+class FeedbackIn(BaseModel):
+    """The user's rating (POLICY P-7): "Correct" is stored as ``correct``, "Flag an issue" as
+    ``incorrect``. No free text (#40 non-goal)."""
+
+    model_config = {"extra": "forbid"}
+    rating: Literal["correct", "incorrect"]
 
 
 class SelectionIn(BaseModel):
@@ -240,12 +251,18 @@ def events(question_id: str) -> dict:
 
 @router.get("/{question_id}/evidence")
 def evidence(question_id: str) -> dict:
-    run = _get(question_id)
     with _lock:
-        done, outcome = run.done.is_set(), run.outcome
-    if not done or outcome is None or outcome.clarification is not None:
-        raise HTTPException(409, detail={"reason": "running",
-                                         "message": "The evidence is shown once the run has finished."})
+        run = _runs.get(question_id)
+    if run is not None:
+        with _lock:
+            done, outcome = run.done.is_set(), run.outcome
+        if not done or outcome is None or outcome.clarification is not None:
+            raise HTTPException(409, detail={"reason": "running",
+                                             "message": "The evidence is shown once the run has finished."})
+    elif not AuditStore().read(question_id):
+        # Not in memory (asked before a restart, #39): read from the audit log, or 404 if unknown.
+        raise HTTPException(404, detail={"reason": "unknown_question",
+                                         "message": "There is no question with that ID."})
     return jsonable_encoder({"question_id": question_id, "evidence": build_evidence(AuditStore().read(question_id))})
 
 
@@ -266,4 +283,31 @@ def replay(question_id: str) -> dict:
         raise HTTPException(404, detail={"reason": "unknown_question",
                                          "message": "There is no question with that ID."})
     return {"question_id": question_id, "replay": build_replay(stored)}
+
+
+@router.post("/{question_id}/feedback")
+def feedback(question_id: str, body: FeedbackIn) -> dict:
+    """Rate a released answer (screen 10; TMP-31, Issue #40; US-09, POLICY P-7).
+
+    The rating is a new ``feedback`` event in the append-only audit log, linked to the question:
+    earlier events are never changed, and the latest rating counts. It changes nothing else: not
+    the answer, its evidence or its verification support. Nothing is rerun and no AI is called.
+    It works for a question reopened from History after a restart. 404 for an unknown question;
+    409 when the question has no released answer to rate.
+    """
+    with _lock:
+        run = _runs.get(question_id)
+    if run is not None and not run.done.is_set():
+        raise HTTPException(409, detail={"reason": "not_answered",
+                                         "message": "Only a released answer can be rated."})
+    try:
+        # Written through the pipeline: the API only reads the audit log (ARCHITECTURE §4).
+        record_feedback(question_id, body.rating)
+    except FeedbackRefused as refused:
+        if refused.reason == "unknown_question":
+            raise HTTPException(404, detail={"reason": "unknown_question",
+                                             "message": "There is no question with that ID."}) from None
+        raise HTTPException(409, detail={"reason": "not_answered",
+                                         "message": "Only a released answer can be rated."}) from None
+    return {"question_id": question_id, "rating": body.rating}
 
