@@ -10,8 +10,10 @@ import {
   reopenQuestion,
   type Dataset,
   type HistoryRow,
+  type Rating,
   type QuestionStatus,
 } from "./api";
+import AnswerFeedback from "./components/AnswerFeedback";
 import AnswerScreen from "./components/AnswerScreen";
 import FollowUps from "./components/FollowUps";
 import EvidenceCards from "./components/EvidenceCards";
@@ -43,6 +45,8 @@ export default function App() {
   const [choosing, setChoosing] = useState(false);
   const [choiceError, setChoiceError] = useState<string | undefined>();
   const [historyNote, setHistoryNote] = useState<string | undefined>();
+  // The latest recorded rating of a reopened answer; a new answer starts unrated (Issue #40).
+  const [rating, setRating] = useState<Rating | null>(null);
   // Polling of a replaced question stops: each run gets its own controller.
   const polling = useRef<AbortController | null>(null);
 
@@ -62,6 +66,7 @@ export default function App() {
     }
     setQuestion(text);
     setQuestionId(questionId);
+    setRating(null);
     await follow(questionId, controller);
   }
 
@@ -127,6 +132,7 @@ export default function App() {
     }
     setQuestion(row.question);
     setQuestionId(row.question_id);
+    setRating(reopened.record.rating);
     setStatus(reopened.status);
     setScreen(reopened.status.state === "done" ? "answer" : "failure");
   }
@@ -277,6 +283,7 @@ export default function App() {
                 setDraft(question);
                 setScreen("ask");
               }}
+              feedback={<AnswerFeedback key={status.question_id} questionId={status.question_id} initial={rating} />}
             />
             {/* Screen 6's follow-up chips (TMP-32, Issue #41): each is asked as a new question. */}
             <FollowUps followUps={status.answer.follow_ups ?? []} onAsk={ask} />

@@ -328,6 +328,18 @@ export async function reopenQuestion(questionId: string): Promise<{ record: Hist
   return request(`/history/${encodeURIComponent(questionId)}`);
 }
 
+export type Rating = "correct" | "incorrect";
+
+/** Rate a released answer: stored as a new audit event, nothing else changes (Issue #40, POLICY P-7). */
+export async function rateAnswer(questionId: string, rating: Rating): Promise<Rating> {
+  const body = await request<{ rating: Rating }>(`/questions/${encodeURIComponent(questionId)}/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rating }),
+  });
+  return body.rating;
+}
+
 export async function getQuestion(questionId: string): Promise<QuestionStatus> {
   return request<QuestionStatus>(`/questions/${encodeURIComponent(questionId)}`);
 }
