@@ -92,6 +92,12 @@ describe("Screen 7: Replay correction", () => {
     expect(methods).toEqual(["GET"]); // no POST: nothing is asked or run again
   });
 
+  it("is labelled Attempt replay on the No answer screen", () => {
+    mockApi({});
+    render(<ReplayPanel questionId="q1" label="Attempt replay" />);
+    expect(screen.getByRole("button", { name: /Attempt replay/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("never shows a result table for a failed attempt", async () => {
     await openReplay(CHECKS_FAILED);
     expect(screen.queryByRole("table")).toBeNull();

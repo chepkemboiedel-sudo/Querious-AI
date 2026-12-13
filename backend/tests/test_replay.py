@@ -99,6 +99,49 @@ def test_a_question_that_failed_every_attempt(sample) -> None:
     assert replay["attempts"][2]["plan_change"] == ["The plan did not change."]
 
 
+def test_the_final_outcome_is_the_recorded_message(sample, monkeypatch) -> None:
+    """Attempt 1 ran and failed its checks, attempts 2 and 3 were refused: the final text must not
+    say that nothing was run (#30), because it is the recorded message."""
+    from app.pipeline.checks import CheckOutcome
+
+    real = question.RESULT_CHECKS
+
+    def fail(validated, compiled, result):
+        outcomes = list(real(validated, compiled, result))
+        outcomes[0] = CheckOutcome(outcomes[0].check, "failed", "forced", outcomes[0].config_version)
+        return outcomes
+
+    monkeypatch.setattr(question, "RESULT_CHECKS", fail)
+    run_question("q-mix", "Total by category", MockProvider([CLEAR, BY_CATEGORY, UNKNOWN_COLUMN, UNKNOWN_COLUMN]))
+    replay = replay_of("q-mix")
+    recorded = [s.event for s in AuditStore().read("q-mix") if s.event.event_type == "outcome"][-1]
+    assert [a["label"] for a in replay["attempts"]] == ["executed_failed_checks", "not_executed", "not_executed"]
+    assert replay["outcome"]["text"] == recorded.message
+    assert "nothing was run" not in replay["outcome"]["text"]
+
+
+def test_a_failed_executed_attempt_shows_no_result_value(sample, monkeypatch) -> None:
+    from app.pipeline.checks import CheckOutcome
+    from app.pipeline.executor import run_select
+
+    real = question.RESULT_CHECKS
+
+    def fail(validated, compiled, result):
+        outcomes = list(real(validated, compiled, result))
+        outcomes[0] = CheckOutcome(outcomes[0].check, "failed", "forced", outcomes[0].config_version)
+        return outcomes
+
+    monkeypatch.setattr(question, "RESULT_CHECKS", fail)
+    run_question("q-val", "Total by category", MockProvider([CLEAR] + [BY_CATEGORY] * 3))
+    replay = replay_of("q-val")
+    assert all(a["label"] == "executed_failed_checks" for a in replay["attempts"])
+    text = json.dumps(replay)
+    sql = replay["attempts"][0]["sql"]
+    for category, total in run_select(sql).rows:  # the values that query returned
+        assert f"{float(total):.2f}" not in text and str(total) not in text
+        assert category not in text
+
+
 def test_an_early_rejection_has_no_attempts(sample) -> None:
     run_question("q-early", "Why did sales drop?", MockProvider([]))
     replay = replay_of("q-early")

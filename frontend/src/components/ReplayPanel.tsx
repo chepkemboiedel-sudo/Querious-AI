@@ -4,13 +4,14 @@ import { getReplay, type Replay } from "../api";
 type Loaded = { state: "idle" } | { state: "loading" } | { state: "ready"; replay: Replay } | { state: "error" };
 
 /**
- * "Replay correction" inside the Verification support card (screen 7; TMP-29, Issue #38; US-06,
+ * "Replay correction" inside the Verification support card ("Attempt replay" on the No answer screen,
+ * as in the prototype) (screen 7; TMP-29, Issue #38; US-06,
  * RC-22). It steps through the attempts exactly as the audit log recorded them: stage, outcome
  * ("Not executed", "Executed but failed checks", "Answer released"), reason, error, plan change, and
  * the SQL only when that attempt's query reached the database. It calls no AI and reruns nothing,
  * and it never shows a failed attempt's result.
  */
-export default function ReplayPanel({ questionId }: { questionId: string }) {
+export default function ReplayPanel({ questionId, label = "Replay correction" }: { questionId: string; label?: string }) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>({ state: "idle" });
   const [step, setStep] = useState(0);
@@ -34,7 +35,7 @@ export default function ReplayPanel({ questionId }: { questionId: string }) {
     <div className="replay">
       <button type="button" className="disc" onClick={toggle} aria-expanded={open} aria-controls="replay">
         <span aria-hidden="true">{open ? "▾ " : "▸ "}</span>
-        Replay correction
+        {label}
       </button>
       {open && (
         <div id="replay" className="replay-panel">

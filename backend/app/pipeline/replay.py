@@ -66,8 +66,9 @@ def _plan_change(before: dict[str, Any] | None, after: dict[str, Any] | None) ->
 
 
 def _error_text(error: Any) -> str:
-    """The recorded error. Once a query has run, its quoted values and numbers are removed (H5)."""
-    return strip_literals(error.message) if error.stage == "running" else error.message
+    """The recorded error. Quoted text and numbers are removed once a query has run (H5), and from a
+    planning error, which can echo text the model wrote (H1)."""
+    return strip_literals(error.message) if error.stage in ("running", "planning") else error.message
 
 
 def build_replay(stored: list[StoredEvent]) -> dict[str, Any]:
@@ -86,7 +87,9 @@ def build_replay(stored: list[StoredEvent]) -> dict[str, Any]:
             continue  # an attempt written before audit events v8 has no recorded outcome
         plans = [e for e in mine if e.event_type == "plan_attempt"]
         plan = plans[-1].plan if plans else None
-        errors = [e for e in mine if e.event_type == "error"]
+        # The attempt's own errors: those recorded before its outcome. A run-level error (such as the
+        # missing-data classification) can be written under the last attempt after it ended.
+        errors = [e for e in mine[:mine.index(ended)] if e.event_type == "error"]
         compiled = next((e for e in mine if e.event_type == "compiled_query"), None)
         failed = [e.check for e in mine if e.event_type == "check_result" and e.outcome == "failed"]
         released = ended.label == "answer_released"
@@ -111,5 +114,6 @@ def build_replay(stored: list[StoredEvent]) -> dict[str, Any]:
         outcome = {"state": final.state,
                    "text": ("Answer released" if final.state in ("answered", "empty")
                             else "Waiting for a choice" if final.state == "clarify"
-                            else REASONS.get(final.reason or "", "No answer was released."))}
+                            # the message as recorded, which says whether a query ran (#30)
+                            else final.message or REASONS.get(final.reason or "", "No answer was released."))}
     return {"attempts": steps, "total": len(steps), "outcome": outcome, "note": NOTE}
