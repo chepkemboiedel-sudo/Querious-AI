@@ -31,7 +31,8 @@ const WIDGET_ROLES = ["button", "link", "checkbox", "radio", "switch", "tab", "m
  * The keyboard check (WCAG 2.1.1, 2.4.3): every control can be reached with Tab and nothing breaks
  * the reading order. jsdom cannot press Tab, so this checks what decides tab reachability:
  * - no positive tabindex (it reorders focus);
- * - a control that is not native (a div with a widget role or a click handler) must be focusable;
+ * - an element that is not native but has a widget role (or an onclick attribute) must be focusable.
+ *   React onClick handlers are not visible in the DOM; the browser Tab walk covers those;
  * - a native control is not removed from the tab order with tabindex="-1".
  */
 export function keyboardProblems(root: Element = document.body): string[] {
