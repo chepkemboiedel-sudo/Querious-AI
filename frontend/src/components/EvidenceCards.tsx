@@ -272,7 +272,7 @@ export function NotAvailableCard({ questionId }: { questionId: string }) {
         </p>
       )}
       <div className="replay-slot">
-        <ReplayPanel questionId={questionId} label="Attempt replay" />
+        <ReplayPanel questionId={questionId} label="Attempt replay" details={false} />
       </div>
     </section>
   );

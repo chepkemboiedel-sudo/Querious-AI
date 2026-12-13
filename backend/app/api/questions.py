@@ -33,8 +33,9 @@ RC-09, RC-11, RC-20, US-03, US-04; H7; AR-12.
   its reasons, the Data used provenance, and for "How I got this" the risk class, the checks
   grouped by risk, and the executed SQL exactly as recorded. It answers only after the run has
   finished, and ``evidence`` is ``null`` when no verification support was recorded (for example
-  a run that stopped before a query ran). SQL reaches the browser only here, after it ran, and
-  the browser shows it only inside "How I got this" (RC-13, POLICY P-3).
+  a run that stopped before a query ran). SQL reaches the browser only here and from ``/replay``,
+  after it ran, and the browser shows it only inside "How I got this" and "Replay correction"
+  (RC-13, RC-22, POLICY P-3).
 
 The API runs the pipeline only through :func:`app.pipeline.question.run_question` (and
 :func:`~app.pipeline.question.continue_question`), and builds screen 7's evidence from the audit

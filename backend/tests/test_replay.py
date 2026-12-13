@@ -118,6 +118,9 @@ def test_the_final_outcome_is_the_recorded_message(sample, monkeypatch) -> None:
     assert [a["label"] for a in replay["attempts"]] == ["executed_failed_checks", "not_executed", "not_executed"]
     assert replay["outcome"]["text"] == recorded.message
     assert "nothing was run" not in replay["outcome"]["text"]
+    # each refused attempt speaks only for itself, after attempt 1 ran a query (#30)
+    assert all("nothing was run" not in a["reason"] for a in replay["attempts"])
+    assert replay["attempts"][1]["reason"].endswith("so this attempt ran no query.")
 
 
 def test_a_failed_executed_attempt_shows_no_result_value(sample, monkeypatch) -> None:
@@ -140,6 +143,19 @@ def test_a_failed_executed_attempt_shows_no_result_value(sample, monkeypatch) ->
     for category, total in run_select(sql).rows:  # the values that query returned
         assert f"{float(total):.2f}" not in text and str(total) not in text
         assert category not in text
+
+
+def test_a_compiled_query_that_never_ran_shows_no_sql(sample, monkeypatch) -> None:
+    """The safety gate refused the compiled query: it reached no data, so no SQL is shown."""
+    from app.pipeline.executor import UnsafeSQLError
+
+    def refuse(sql, **kwargs):
+        raise UnsafeSQLError("refused")
+
+    monkeypatch.setattr(question, "run_select", refuse)
+    run_question("q-gate", "Total by category", MockProvider([CLEAR] + [BY_CATEGORY] * 3))
+    attempts = replay_of("q-gate")["attempts"]
+    assert attempts and all(a["sql"] is None and a["label"] == "not_executed" for a in attempts)
 
 
 def test_an_early_rejection_has_no_attempts(sample) -> None:
