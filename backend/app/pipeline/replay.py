@@ -15,6 +15,7 @@ Planning and validation errors name only parts of the plan, and are shown as rec
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from app.audit.events import StoredEvent
@@ -65,6 +66,16 @@ def _plan_change(before: dict[str, Any] | None, after: dict[str, Any] | None) ->
     return changes or ["The plan did not change."]
 
 
+_NOTHING_RAN = re.compile(r", so nothing was run(?: on your data)?\.")
+
+
+def _attempt_reason(reason: str) -> str:
+    """The fixed reason for one attempt. "Nothing was run" is about this attempt, not the whole
+    question, since an earlier attempt may have run a query (#30)."""
+    text = REASONS.get(reason, "The attempt stopped.")
+    return _NOTHING_RAN.sub(", so this attempt ran no query.", text)
+
+
 def _error_text(error: Any) -> str:
     """The recorded error. Quoted text and numbers are removed once a query has run (H5), and from a
     planning error, which can echo text the model wrote (H1)."""
@@ -99,7 +110,7 @@ def build_replay(stored: list[StoredEvent]) -> dict[str, Any]:
             "stage_label": _STAGES.get(ended.stage, ended.stage),
             "label": ended.label,
             "outcome": LABELS[ended.label],
-            "reason": _RELEASED if released else REASONS.get(ended.reason, "The attempt stopped."),
+            "reason": _RELEASED if released else _attempt_reason(ended.reason),
             "error": _error_text(errors[-1]) if errors and not released else None,
             "failed_checks": failed,
             "plan_change": _plan_change(previous_plan, plan) if attempt > 1 else [],

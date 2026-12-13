@@ -92,10 +92,15 @@ describe("Screen 7: Replay correction", () => {
     expect(methods).toEqual(["GET"]); // no POST: nothing is asked or run again
   });
 
-  it("is labelled Attempt replay on the No answer screen", () => {
-    mockApi({});
-    render(<ReplayPanel questionId="q1" label="Attempt replay" />);
-    expect(screen.getByRole("button", { name: /Attempt replay/ })).toHaveAttribute("aria-expanded", "false");
+  it("is labelled Attempt replay on the No answer screen and shows no SQL or plan change there", async () => {
+    mockApi({ "GET /questions/q1/replay": { body: { question_id: "q1", replay: CHECKS_FAILED } } });
+    render(<ReplayPanel questionId="q1" label="Attempt replay" details={false} />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Attempt replay/ })));
+    const step = screen.getByTestId("replay-step");
+    expect(step).toHaveTextContent("Executed but failed checks");
+    expect(step).toHaveTextContent("Failed result checks");
+    expect(step).not.toHaveTextContent("SELECT"); // POLICY P-3: SQL only in How I got this and Replay correction
+    expect(screen.queryByText("Plan change:")).toBeNull();
   });
 
   it("never shows a result table for a failed attempt", async () => {

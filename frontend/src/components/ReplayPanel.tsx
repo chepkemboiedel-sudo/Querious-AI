@@ -11,7 +11,17 @@ type Loaded = { state: "idle" } | { state: "loading" } | { state: "ready"; repla
  * the SQL only when that attempt's query reached the database. It calls no AI and reruns nothing,
  * and it never shows a failed attempt's result.
  */
-export default function ReplayPanel({ questionId, label = "Replay correction" }: { questionId: string; label?: string }) {
+interface Props {
+  questionId: string;
+  label?: string;
+  /**
+   * Show each attempt's plan change and executed SQL. Only "Replay correction" does (POLICY P-3);
+   * the No answer screen's "Attempt replay" shows stage, outcome, reason and error, as in the prototype.
+   */
+  details?: boolean;
+}
+
+export default function ReplayPanel({ questionId, label = "Replay correction", details = true }: Props) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>({ state: "idle" });
   const [step, setStep] = useState(0);
@@ -79,7 +89,7 @@ export default function ReplayPanel({ questionId, label = "Replay correction" }:
                     <b>Failed checks:</b> {current.failed_checks.join(", ")}
                   </span>
                 )}
-                {current.plan_change.length > 0 && (
+                {details && current.plan_change.length > 0 && (
                   <div>
                     <b>Plan change:</b>
                     <ul className="replay-changes">
@@ -91,7 +101,7 @@ export default function ReplayPanel({ questionId, label = "Replay correction" }:
                     </ul>
                   </div>
                 )}
-                {current.sql ? (
+                {!details ? null : current.sql ? (
                   <div>
                     <b>SQL:</b>
                     <pre className="mono small replay-sql">{current.sql}</pre>
