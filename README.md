@@ -86,6 +86,20 @@ py -3.12 eval/gold/recompute.py
 
 How the set was made and checked is in `eval/gold/METHOD.md`. `backend/tests/test_gold_set.py` runs in `pytest`.
 
+### Evaluation run (developer only, real model)
+
+One command runs every gold question through the real pipeline and writes a report with its denominators to `eval/reports/` (Issue #7). Each answerable question runs three times. It calls the real model, so it never runs in CI or `pytest` (those use the mock provider). It uses its own throwaway data folder, so the app's dataset and History are untouched. From the repository root:
+
+```powershell
+$env:GEMINI_API_KEY = "<your key>"   # environment only, never a file in the repo
+backend\.venv\Scripts\python.exe eval\run_eval.py --model gemini-3.5-flash-lite --pause 4
+```
+
+- `--model` picks the model for this run (otherwise `QUERIOUS_LLM_MODEL`), so candidates can be compared (OD-1).
+- `--pause` waits that many seconds before each real model run, to stay under a rate limit.
+- Runs the AI service refused stay in the denominators as failures, and the report counts them.
+- The 80% execution-accuracy figure is a target the report compares against, not an assumption (POLICY E-4).
+
 ## Supported browsers
 
 Current desktop versions of Chrome, Firefox and Edge. Mobile layouts are not supported in the MVP.
