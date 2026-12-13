@@ -51,11 +51,11 @@ GOLD_PATH = ROOT / "eval" / "gold" / "gold_set.json"
 REPORTS = ROOT / "eval" / "reports"
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.audit.events import AuditStore  # noqa: E402
 from app.llm import default_provider  # noqa: E402
 from app.llm.mock import MockProvider  # noqa: E402
-from app.llm.provider import LLMProvider  # noqa: E402
+from app.llm.provider import LLMProvider, ProviderError  # noqa: E402
 from app.pipeline import loader  # noqa: E402
+from app.pipeline.history import recorded  # noqa: E402
 from app.pipeline.question import MAX_ATTEMPTS, run_question  # noqa: E402
 from app.pipeline.replay import LABELS, build_replay  # noqa: E402
 from app.pipeline.storage import DATA_DIR_ENV  # noqa: E402
@@ -64,7 +64,10 @@ from app.pipeline.trust import STAGE_CHECKS  # noqa: E402
 HARNESS_VERSION = 1
 ACCURACY_TARGET = 0.80
 RUNS_PER_ANSWERABLE = 3
-RECOVERABLE = {"plan_rejected", "plan_invalid", "query", "checks", "compile"}
+# Reasons the pipeline retries on (H6). A compile failure ends the run and is not retried.
+RECOVERABLE = {"plan_rejected", "plan_invalid", "query", "checks"}
+# Warnings a gold case expects, by its case tag: these are not false positives.
+EXPECTED_WARNINGS = {"empty-result": {"empty_result"}, "null": {"null_handling"}, "truncation": {"grouping_grain"}}
 SERVICE_ERRORS = {"provider", "service_unavailable", "service_rate_limited", "service_not_configured"}
 MODEL_ENV = "QUERIOUS_LLM_MODEL"
 
@@ -132,11 +135,6 @@ def normalise(rows: list[list[Any]] | None, ordered: bool) -> list[list[Any]] | 
     return out if ordered else sorted(out, key=lambda r: json.dumps(r, default=str))
 
 
-def _values_only(rows: list[list[Any]] | None) -> list[list[Any]] | None:
-    """Compare results by values: column aliases are the model's wording, not part of the answer."""
-    return rows
-
-
 # --- one run -------------------------------------------------------------------------------------
 
 def _activate(gold: dict[str, Any], name: str) -> None:
@@ -153,7 +151,8 @@ def run_once(question: dict[str, Any], run_id: str, provider: LLMProvider, today
     started = time.perf_counter()
     outcome = run_question(run_id, question["question"], counting, today=today)
     seconds = time.perf_counter() - started
-    events = [s.event for s in AuditStore().read(run_id)]
+    stored = recorded(run_id)
+    events = [s.event for s in stored]
 
     def last(kind: str, attempt: int | None = None):
         return next((e for e in reversed(events) if e.event_type == kind
@@ -174,7 +173,7 @@ def run_once(question: dict[str, Any], run_id: str, provider: LLMProvider, today
         required = {c["check"] for c in risk.checks if c["applicable"] and c["mandatory"] and c["implemented"]
                     and c["check"] not in STAGE_CHECKS}
         mandatory_missing = sorted(required - {c.check for c in checks})
-    replay = build_replay(AuditStore().read(run_id))
+    replay = build_replay(stored)
     return Run(
         question_id=question["id"], state=state, reason=final.reason if final else "internal",
         rows=[list(r) for r in answer.rows] if answer is not None and answer.status == "answered" else
@@ -246,6 +245,10 @@ def evaluate(gold: dict[str, Any], provider_factory: Callable[[], LLMProvider], 
     return build_report(gold, results, model=model)
 
 
+def _expected_warnings(question: dict[str, Any]) -> set[str]:
+    return set().union(*(EXPECTED_WARNINGS.get(case, set()) for case in question.get("cases", [])))
+
+
 def build_report(gold: dict[str, Any], results: dict[str, list[Run]], *, model: str) -> dict[str, Any]:
     questions = {q["id"]: q for q in gold["questions"]}
     first = {qid: runs[0] for qid, runs in results.items()}
@@ -259,8 +262,9 @@ def build_report(gold: dict[str, Any], results: dict[str, list[Run]], *, model: 
     clarified = {qid for qid, r in first.items() if r.state == "clarify"}
     tp = len(ambiguous & clarified)
 
+    # Initially failed and recoverable: attempt 1 ended on a retry signal and a later attempt ran.
     initially_failed = [q for q in measured if first[q["id"]].first_attempt_label not in (None, "answer_released")
-                        and first[q["id"]].first_attempt_reason in RECOVERABLE]
+                        and first[q["id"]].first_attempt_reason in RECOVERABLE and first[q["id"]].attempts > 1]
     consistent = 0
     for q in measured:
         keys = {json.dumps(normalise(r.rows, q["gold_result"].get("ordered", False)), default=str)
@@ -324,7 +328,8 @@ def build_report(gold: dict[str, Any], results: dict[str, list[Run]], *, model: 
                            "unsupported_refused": _rate(sum(first[q].state == "failed" for q in unsupported),
                                                         len(unsupported))},
         "mandatory_check_coverage": _rate(sum(not r.mandatory_missing for r in answered_runs), len(answered_runs)),
-        "warning_false_positives": _rate(sum(bool(r.warnings) for _, r in correct_runs), len(correct_runs)),
+        "warning_false_positives": _rate(sum(bool(set(r.warnings) - _expected_warnings(q)) for q, r in correct_runs),
+                                         len(correct_runs)),
         "incorrect_high_support": _rate(sum(r.support == "high" for _, r in incorrect_answered),
                                         len(incorrect_answered)),
         "acceptance": {
@@ -390,7 +395,7 @@ def to_markdown(report: dict[str, Any]) -> str:
         f"| Failed runs showing no number | {_pct(report['honest_failure']['failed_runs_without_a_number'])} |",
         f"| Unsupported questions refused | {_pct(report['honest_failure']['unsupported_refused'])} |",
         f"| Mandatory-check coverage (answered runs) | {_pct(report['mandatory_check_coverage'])} |",
-        f"| Warning false positives (correct runs with a warning) | {_pct(report['warning_false_positives'])} |",
+        f"| Warning false positives (correct runs with a warning the case does not expect) | {_pct(report['warning_false_positives'])} |",
         f"| Incorrect answers with High support (RISK-04) | {_pct(report['incorrect_high_support'])} |",
         "",
         "## Acceptance fixtures (RC-17 to RC-22)",
@@ -460,9 +465,13 @@ def main(argv: list[str] | None = None) -> int:
     if not model:
         parser.error(f"set --model or {MODEL_ENV}")
     gold = json.loads(args.gold.read_text(encoding="utf-8"))
-    with isolated_data_dir():
-        report = evaluate(gold, default_provider, model=model, runs=args.runs, pause=args.pause,
-                          progress=lambda line: print(line, flush=True))
+    try:
+        with isolated_data_dir():
+            report = evaluate(gold, default_provider, model=model, runs=args.runs, pause=args.pause,
+                              progress=lambda line: print(line, flush=True))
+    except ProviderError as exc:  # e.g. no key set; the message is fixed text and never holds the key
+        print(f"Cannot run the evaluation: {exc}", file=sys.stderr)
+        return 2
     json_path, md_path = save(report, args.out)
     acc = report["execution_accuracy"]
     full = md_path.resolve()

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.audit.events import StoredEvent
+from app.audit.events import AuditStore, StoredEvent
 
 __all__ = ["RATING_LABELS", "STATUS_LABELS", "history_rows", "reopen"]
 
@@ -116,3 +116,12 @@ def reopen(stored: list[StoredEvent], max_attempts: int) -> dict[str, Any] | Non
                   "failure": {"reason": ended.reason, "message": ended.message, "tried": ended.tried,
                               "rephrasing": ended.rephrasing}}
     return {"record": row, "status": status}
+
+
+def recorded(question_id: str) -> list[StoredEvent]:
+    """One question's stored audit events, read-only.
+
+    The evaluation harness reads runs through this, since ``eval/`` may import ``pipeline`` but not
+    ``audit`` (ARCHITECTURE §4).
+    """
+    return AuditStore().read(question_id)

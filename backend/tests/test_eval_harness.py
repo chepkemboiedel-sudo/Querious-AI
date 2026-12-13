@@ -103,6 +103,9 @@ def test_latency_calls_attempts_checks_and_support_are_reported(report) -> None:
     assert not any("agree" in name for name in report["acceptance"])  # owner decision (a) on #42
     assert report["acceptance"]["RC-19 checks by risk class"]
     assert report["acceptance"]["RC-22 attempts with a replay label"]["rate"] == 1.0
+    assert report["acceptance"]["RC-20 clarified before running"] == {"numerator": 1, "denominator": 1, "rate": 1.0}
+    rc21 = report["acceptance"]["RC-21 answers with follow-ups (at most 3)"]
+    assert rc21["denominator"] > 0 and 0 <= rc21["numerator"] <= rc21["denominator"]
     assert set(report["acceptance"]["RC-17 support levels (answered runs)"]) <= {"high", "medium", "low"}
     assert report["incorrect_high_support"]["denominator"] == 1  # G02's wrong first run
 
@@ -177,3 +180,40 @@ def test_the_api_key_never_appears_in_output_logs_or_the_report(tmp_path, monkey
     assert len(saved) == 2
     for text in (printed.out, printed.err, caplog.text, *saved):
         assert key not in text
+
+
+def test_correction_success_counts_a_recoverable_first_failure_that_is_corrected() -> None:
+    """Attempt 1's plan is rejected (a retry signal, H6); attempt 2 gives the gold answer."""
+    bad = BY_ID["G46"]["scripted_responses"][1]  # groups by customers.region, which does not exist
+    report = run(tiny_gold("G01"), [CLEAR, bad, BY_ID["G01"]["gold_plan"]], runs=1)
+    assert report["correction_success"]["questions"] == ["G01"]
+    assert (report["correction_success"]["numerator"], report["correction_success"]["denominator"]) == (1, 1)
+    assert report["per_question"][0]["attempts"] == [2]
+
+
+def test_a_failure_that_is_not_retried_is_not_a_correction_case() -> None:
+    """G46 ends after three invalid plans and is not measured; an unretried failure is not recoverable."""
+    report = run(tiny_gold("G01"), [CLEAR, BY_ID["G01"]["gold_plan"]], runs=1)
+    assert report["correction_success"]["denominator"] == 0
+
+
+def test_expected_warnings_are_not_false_positives(report) -> None:
+    """G44's blank-value warning is what its gold case expects (null), so it is not a false positive."""
+    g44 = report["acceptance"]["fixture cases"]["G44"]
+    assert g44["passed"] and "null_handling" in g44["warnings"]
+    assert report["warning_false_positives"]["numerator"] == 0
+    assert report["warning_false_positives"]["denominator"] > 0
+
+
+def test_a_missing_key_stops_the_run_with_a_message_and_no_traceback(tmp_path, monkeypatch, capsys) -> None:
+    from app.llm.gemini import API_KEY_ENV, GeminiProvider
+
+    monkeypatch.delenv(API_KEY_ENV, raising=False)
+    monkeypatch.setenv(run_eval.MODEL_ENV, "gemini-test")
+    monkeypatch.setattr(run_eval, "default_provider", GeminiProvider.from_env)
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(tiny_gold("G01")), encoding="utf-8")
+    assert run_eval.main(["--runs", "1", "--gold", str(gold_path), "--out", str(tmp_path / "out")]) == 2
+    err = capsys.readouterr().err
+    assert "Cannot run the evaluation" in err and API_KEY_ENV in err and "Traceback" not in err
+    assert not (tmp_path / "out").exists()
