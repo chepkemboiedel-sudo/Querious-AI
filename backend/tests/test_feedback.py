@@ -120,6 +120,22 @@ def test_only_a_released_answer_can_be_rated(api) -> None:
     assert not [s for s in AuditStore().read(failed) if s.event.event_type == "feedback"]
 
 
+def test_the_pipeline_writes_the_rating_and_refuses_what_cannot_be_rated(api) -> None:
+    """The write goes through the pipeline (ARCHITECTURE §4); the API maps refusals to 404 / 409."""
+    from app.pipeline.feedback import FeedbackRefused, record_feedback
+
+    client, mock, _ = api
+    answered = ask(client, mock, "Which cities have active customers?", CLEAR, PLAN)
+    assert record_feedback(answered, "incorrect") == "incorrect"
+    with pytest.raises(FeedbackRefused) as unknown:
+        record_feedback("nope", "correct")
+    assert unknown.value.reason == "unknown_question"
+    failed = ask(client, mock, "Which regions?", CLEAR, UNKNOWN_COLUMN, UNKNOWN_COLUMN, UNKNOWN_COLUMN)
+    with pytest.raises(FeedbackRefused) as not_answered:
+        record_feedback(failed, "correct")
+    assert not_answered.value.reason == "not_answered"
+
+
 @pytest.mark.parametrize("body", [{"rating": "great"}, {"rating": "correct", "comment": "nice"}, {}])
 def test_only_correct_or_incorrect_and_no_free_text(api, body) -> None:
     client, mock, _ = api

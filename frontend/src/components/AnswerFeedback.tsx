@@ -13,7 +13,9 @@ const NOTES: Record<Rating, string> = { correct: "Marked correct", incorrect: "I
  * The feedback buttons on the answer (screen 10; TMP-31, Issue #40; US-09, POLICY P-7). "Correct"
  * is stored as correct and "Flag an issue" as incorrect, each as a new audit event; the latest one
  * counts. Rating changes nothing else: not the answer, its evidence or its verification support.
- * The chosen button is marked with aria-pressed and a check mark, not by colour alone.
+ * The chosen button is marked by aria-pressed, a heavier outline and weight, and the status line
+ * in words, never by colour alone. While saving, a click is ignored (aria-disabled) rather than
+ * disabling the button, so keyboard focus stays where it was.
  */
 export default function AnswerFeedback({ questionId, initial = null }: Props) {
   const [rating, setRating] = useState<Rating | null>(initial);
@@ -21,6 +23,7 @@ export default function AnswerFeedback({ questionId, initial = null }: Props) {
   const [error, setError] = useState<string | undefined>();
 
   async function rate(value: Rating) {
+    if (saving) return;
     setSaving(true);
     setError(undefined);
     try {
@@ -38,7 +41,7 @@ export default function AnswerFeedback({ questionId, initial = null }: Props) {
         type="button"
         className="secondary-button"
         aria-pressed={rating === "correct"}
-        disabled={saving}
+        aria-disabled={saving || undefined}
         onClick={() => rate("correct")}
       >
         <span aria-hidden="true">✓ </span>Correct
@@ -47,16 +50,15 @@ export default function AnswerFeedback({ questionId, initial = null }: Props) {
         type="button"
         className="secondary-button"
         aria-pressed={rating === "incorrect"}
-        disabled={saving}
+        aria-disabled={saving || undefined}
         onClick={() => rate("incorrect")}
       >
         Flag an issue
       </button>
-      {rating && (
-        <span role="status" className="small">
-          {NOTES[rating]} · saved with {questionId}
-        </span>
-      )}
+      {/* Always mounted, so screen readers announce the note when it appears. */}
+      <span role="status" className="small">
+        {rating ? `${NOTES[rating]} · saved with ${questionId}` : ""}
+      </span>
       {error && (
         <span role="alert" className="small">
           {error}

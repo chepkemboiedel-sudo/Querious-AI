@@ -57,8 +57,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
-from app.audit.events import AuditStore, FeedbackEvent
+from app.audit.events import AuditStore
 from app.pipeline.evidence import build_evidence
+from app.pipeline.feedback import FeedbackRefused, record_feedback
 from app.pipeline.preview import Preview
 from app.pipeline.replay import build_replay
 from app.pipeline.question import (
@@ -299,17 +300,14 @@ def feedback(question_id: str, body: FeedbackIn) -> dict:
     if run is not None and not run.done.is_set():
         raise HTTPException(409, detail={"reason": "not_answered",
                                          "message": "Only a released answer can be rated."})
-    store = AuditStore()
-    stored = store.read(question_id)
-    if not stored:
-        raise HTTPException(404, detail={"reason": "unknown_question",
-                                         "message": "There is no question with that ID."})
-    outcomes = [s.event for s in stored if s.event.event_type == "outcome"]
-    if not outcomes or outcomes[-1].state not in ("answered", "empty"):
+    try:
+        # Written through the pipeline: the API only reads the audit log (ARCHITECTURE §4).
+        record_feedback(question_id, body.rating)
+    except FeedbackRefused as refused:
+        if refused.reason == "unknown_question":
+            raise HTTPException(404, detail={"reason": "unknown_question",
+                                             "message": "There is no question with that ID."}) from None
         raise HTTPException(409, detail={"reason": "not_answered",
-                                         "message": "Only a released answer can be rated."})
-    # Linked to the question and to the attempt whose answer was released (RC-09).
-    answer = next(s.event for s in reversed(stored) if s.event.event_type == "answer")
-    store.append(FeedbackEvent(question_id=question_id, attempt=answer.attempt, rating=body.rating))
+                                         "message": "Only a released answer can be rated."}) from None
     return {"question_id": question_id, "rating": body.rating}
 
