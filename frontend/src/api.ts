@@ -304,6 +304,42 @@ export async function getReplay(questionId: string): Promise<Replay> {
   return body.replay;
 }
 
+/** One History row (screen 9; Issue #39), read from the local audit log. */
+export interface HistoryRow {
+  question_id: string;
+  question: string;
+  asked_at: string;
+  state: "answered" | "empty" | "failed" | "clarify" | null;
+  status: string;
+  support: string | null;
+  clarified: string | null;
+  rating: "correct" | "incorrect" | null;
+  rating_label: string;
+  dataset_fingerprint: string | null;
+}
+
+export async function getHistory(): Promise<HistoryRow[]> {
+  const body = await request<{ questions: HistoryRow[] }>("/history");
+  return body.questions;
+}
+
+/** Reopen one question as recorded: nothing is rerun and no AI is called (POLICY P-7). */
+export async function reopenQuestion(questionId: string): Promise<{ record: HistoryRow; status: QuestionStatus | null }> {
+  return request(`/history/${encodeURIComponent(questionId)}`);
+}
+
+export type Rating = "correct" | "incorrect";
+
+/** Rate a released answer: stored as a new audit event, nothing else changes (Issue #40, POLICY P-7). */
+export async function rateAnswer(questionId: string, rating: Rating): Promise<Rating> {
+  const body = await request<{ rating: Rating }>(`/questions/${encodeURIComponent(questionId)}/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rating }),
+  });
+  return body.rating;
+}
+
 export async function getQuestion(questionId: string): Promise<QuestionStatus> {
   return request<QuestionStatus>(`/questions/${encodeURIComponent(questionId)}`);
 }

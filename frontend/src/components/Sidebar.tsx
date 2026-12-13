@@ -1,7 +1,7 @@
 import type { Dataset } from "../api";
 import { datasetMeta } from "../format";
 
-export type NavTarget = "ask" | "overview";
+export type NavTarget = "ask" | "overview" | "history";
 
 interface Props {
   dataset: Dataset;
@@ -10,11 +10,11 @@ interface Props {
   onChangeDataset: () => void;
 }
 
-/** Screens that exist so far. History comes in a later Issue. */
+/** The sidebar screens. */
 const NAV = [
   { id: "ask", label: "Ask", built: true },
   { id: "overview", label: "Data overview", built: true },
-  { id: "history", label: "History", built: false },
+  { id: "history", label: "History", built: true },
 ] as const;
 
 /** The navy sidebar, shown once a dataset is loaded (prototype screens 2–10). */

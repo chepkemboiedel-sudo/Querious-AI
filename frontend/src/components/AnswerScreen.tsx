@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from "recharts";
 import type { Answer, Meaning } from "../api";
 import { chartFor, type ChartSpec } from "../chart";
@@ -15,6 +15,8 @@ interface Props {
   question: string;
   answer: Answer;
   onRephrase: () => void;
+  /** The feedback buttons (screen 10, Issue #40), at the foot of the answer card. */
+  feedback?: ReactNode;
 }
 
 const CHART_WIDTH = 640;
@@ -63,7 +65,7 @@ function ResultChart({ spec }: { spec: ChartSpec }) {
  * value here comes from the executed result (P-1); an empty result shows "no rows matched"
  * and no number (P-8). No SQL and no raw plan (RC-13).
  */
-export default function AnswerScreen({ question, answer, onRephrase }: Props) {
+export default function AnswerScreen({ question, answer, onRephrase, feedback }: Props) {
   const [showTable, setShowTable] = useState(true);
   const empty = answer.status === "empty";
   const spec = empty ? null : chartFor(answer);
@@ -149,6 +151,7 @@ export default function AnswerScreen({ question, answer, onRephrase }: Props) {
           )}
         </div>
       )}
+      {feedback}
     </section>
   );
 }

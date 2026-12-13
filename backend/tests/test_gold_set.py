@@ -84,14 +84,17 @@ def test_the_frozen_sample_is_the_one_the_app_loads() -> None:
     assert ROOT / GOLD["datasets"]["sample"]["path"] == Path(loader.__file__).parent / "sample_data"
 
 
-def test_the_fixtures_are_regenerated_exactly_by_their_script() -> None:
-    sys.path.insert(0, str(GOLD_DIR / "fixtures"))
-    try:
-        import make_fixtures
-    finally:
-        sys.path.pop(0)
-    assert (GOLD_DIR / "fixtures/null_amounts/orders.csv").read_text(encoding="utf-8") == make_fixtures.null_amounts()
-    assert (GOLD_DIR / "fixtures/many_orders/orders.csv").read_text(encoding="utf-8") == make_fixtures.many_orders()
+def test_the_fixtures_are_regenerated_exactly_by_their_script(tmp_path) -> None:
+    """Runs the generator as a script on a copy (nothing imports ``eval/``, ARCHITECTURE §4)."""
+    import shutil
+
+    script = tmp_path / "make_fixtures.py"
+    shutil.copy(GOLD_DIR / "fixtures" / "make_fixtures.py", script)
+    done = subprocess.run([sys.executable, "-I", str(script)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    for name in ("null_amounts", "many_orders"):
+        fresh = (tmp_path / name / "orders.csv").read_text(encoding="utf-8")
+        assert (GOLD_DIR / "fixtures" / name / "orders.csv").read_text(encoding="utf-8") == fresh
 
 
 # --- gold results are recomputed independently ---------------------------------------------------
@@ -153,6 +156,18 @@ def test_the_correction_limit_case_scripts_three_plans_that_fail_validation() ->
     for plan in plans:
         with pytest.raises(PlanValidationError):
             validate_plan(plan, summary.tables, semantic)
+
+
+def test_the_correction_limit_case_ends_as_its_gold_result() -> None:
+    """G46 end to end: the scripted mock's three invalid plans give an honest failure, no number."""
+    from app.llm.mock import MockProvider
+    from app.pipeline.question import run_question
+
+    case = next(q for q in QUESTIONS if "correction-limit" in q["cases"])
+    _activate(case["dataset"])
+    outcome = run_question("gold-g46", case["question"], MockProvider(list(case["scripted_responses"])), today=TODAY)
+    assert outcome.answer is None and outcome.failure is not None
+    assert outcome.attempts == case["gold_result"]["attempts"] == 3
 
 
 @pytest.mark.parametrize("q", PLANNED, ids=[q["id"] for q in PLANNED])
