@@ -76,7 +76,7 @@ def test_each_dataset_is_the_frozen_version(name: str) -> None:
     dataset = GOLD["datasets"][name]
     assert dataset["version"]
     for file, digest in dataset["files"].items():
-        data = (ROOT / dataset["path"] / file).read_bytes()
+        data = (ROOT / dataset["path"] / file).read_bytes().replace(b"\r\n", b"\n")  # CRLF or LF checkout
         assert "sha256:" + hashlib.sha256(data).hexdigest() == digest, f"{name}/{file} changed"
 
 
