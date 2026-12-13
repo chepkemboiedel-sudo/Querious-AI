@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import type { HistoryRow, QuestionStatus } from "./api";
 import { SAMPLE, SAMPLE_TERMS, mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 const ANSWERED: HistoryRow = {
   question_id: "q1", question: "Which cities have active customers?", asked_at: "2026-12-12T09:30:00+00:00",
@@ -105,5 +106,23 @@ describe("Screen 9: History (US-08)", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Top cities/ })));
     expect(screen.getByRole("status")).toHaveTextContent("waiting for you to choose a meaning");
     expect(screen.getByRole("heading", { name: "History" })).toBeInTheDocument();
+  });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it("Data overview, History and a reopened answer, with the sidebar, pass the WCAG 2.1 A/AA scan and the keyboard check", async () => {
+    routes({
+      "GET /history/q1": { body: { record: ANSWERED, status: DONE } },
+      "GET /questions/q1/evidence": { body: { question_id: "q1", evidence: null } },
+    });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Data overview" });
+    await expectAccessible();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "History" }));
+    await screen.findByText("Which cities have active customers?");
+    await expectAccessible();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Which cities have active customers\?/ })));
+    await screen.findByText("Northvale has the most active customers");
+    await expectAccessible();
   });
 });

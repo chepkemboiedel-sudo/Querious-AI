@@ -5,6 +5,7 @@ import App from "./App";
 import type { FollowUp, QuestionStatus } from "./api";
 import FollowUps from "./components/FollowUps";
 import { SAMPLE, SAMPLE_TERMS, mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 const FOLLOW_UPS: FollowUp[] = [
   { question: "What is the total amount by status?", basis: "orders.amount · orders.status" },
@@ -84,5 +85,12 @@ describe("Screen 6: follow-up chips", () => {
     expect(asked).toEqual(["q1", "q2"]);
     // The new answer has no follow-ups, so no chips are shown for it.
     expect(screen.queryByRole("group", { name: "Suggested follow-ups" })).toBeNull();
+  });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it("the follow-up chips pass the WCAG 2.1 A/AA scan and the keyboard check", async () => {
+    render(<FollowUps followUps={FOLLOW_UPS} onAsk={() => {}} />);
+    await expectAccessible();
   });
 });

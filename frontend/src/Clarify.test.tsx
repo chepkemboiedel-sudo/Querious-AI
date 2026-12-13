@@ -6,6 +6,7 @@ import type { Alternative, QuestionStatus } from "./api";
 import AnswerScreen, { chosenMeaningText } from "./components/AnswerScreen";
 import ClarifyScreen from "./components/ClarifyScreen";
 import { SAMPLE, SAMPLE_TERMS, mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -190,5 +191,14 @@ describe("Ask → Clarify → Working → Answer (flow B)", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole("heading", { name: "Choose a meaning" })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it("Clarify passes the WCAG 2.1 A/AA scan and the keyboard check", async () => {
+    renderClarify();
+    await expectAccessible();
+    fireEvent.click(screen.getAllByRole("radio")[0]);
+    await expectAccessible();
   });
 });

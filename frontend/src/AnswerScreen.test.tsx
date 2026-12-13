@@ -6,6 +6,7 @@ import type { Answer, QuestionStatus } from "./api";
 import { chartFor } from "./chart";
 import AnswerScreen from "./components/AnswerScreen";
 import { SAMPLE, SAMPLE_TERMS, mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -143,4 +144,14 @@ describe("Working → Answer → Rephrase", () => {
     fireEvent.click(screen.getByRole("button", { name: "Not what you meant? Rephrase" }));
     expect(screen.getByRole("textbox", { name: "Ask your data" })).toHaveValue("Revenue by segment?");
   });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it.each([["bar chart", BY_SEGMENT], ["line chart", BY_MONTH], ["single value", SINGLE], ["empty result", EMPTY]] as const)(
+    "the Answer (%s) passes the WCAG 2.1 A/AA scan and the keyboard check",
+    async (_, answer) => {
+      show(answer);
+      await expectAccessible();
+    },
+  );
 });

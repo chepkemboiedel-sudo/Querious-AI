@@ -5,6 +5,7 @@ import App from "./App";
 import type { HistoryRow, QuestionStatus } from "./api";
 import AnswerFeedback from "./components/AnswerFeedback";
 import { SAMPLE, SAMPLE_TERMS, mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -87,5 +88,16 @@ describe("Screen 10: answer feedback (US-09)", () => {
     expect(screen.getByRole("button", { name: "Flag an issue" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Northvale has the most active customers")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Answer" }).querySelector(".answer-table")?.textContent).toBe(before);
+  });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it("the feedback buttons pass the WCAG 2.1 A/AA scan and the keyboard check, before and after rating", async () => {
+    mockApi({ "POST /questions/q1/feedback": ok("correct") });
+    render(<AnswerFeedback questionId="q1" />);
+    await expectAccessible();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Correct" })));
+    await screen.findByText(/Marked correct/);
+    await expectAccessible();
   });
 });

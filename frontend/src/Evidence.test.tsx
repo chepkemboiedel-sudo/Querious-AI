@@ -6,6 +6,7 @@ import type { Answer, Evidence, QuestionStatus } from "./api";
 import EvidenceCards from "./components/EvidenceCards";
 import FailureScreen from "./components/FailureScreen";
 import { SAMPLE, SAMPLE_TERMS, mockApi } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -257,4 +258,15 @@ describe("Issue #6: the cards sit directly below the answer", () => {
     expect(answer).toBeGreaterThanOrEqual(0);
     expect(headings.slice(answer + 1, answer + 3)).toEqual(["Verification support", "Data used"]);
   });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it.each([["High", HIGH], ["Medium", MEDIUM], ["Low", LOW]] as const)(
+    "the evidence cards (%s support) pass the WCAG 2.1 A/AA scan and the keyboard check",
+    async (_, ev) => {
+      show(ev);
+      await screen.findByRole("region", { name: "Verification support" });
+      await expectAccessible();
+    },
+  );
 });

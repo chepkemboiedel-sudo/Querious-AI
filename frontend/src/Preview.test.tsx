@@ -5,6 +5,7 @@ import type { PlanPreview, QuestionStatus } from "./api";
 import AskScreen from "./components/AskScreen";
 import WorkingScreen from "./components/WorkingScreen";
 import { SAMPLE, SAMPLE_TERMS } from "./test-helpers";
+import { expectAccessible } from "./a11y";
 
 const PREVIEWS: Record<PlanPreview["risk_class"], PlanPreview> = {
   low: { attempt: 1, operations: ["count"], risk_class: "low", risk_label: "Low",
@@ -79,5 +80,12 @@ describe("Screen 5: the capability and risk preview", () => {
     render(<AskScreen dataset={SAMPLE} layer={SAMPLE_TERMS} onAsk={() => {}} />);
     const card = screen.getByRole("form", { name: "Ask your data" });
     expect(card).toHaveTextContent("Operations and risk are previewed before anything runs.");
+  });
+});
+
+describe("Accessibility scan (Issue #43, RC-14)", () => {
+  it("the preview passes the WCAG 2.1 A/AA scan and the keyboard check", async () => {
+    render(<WorkingScreen question="Total?" status={working("running", PREVIEWS.high)} onAskAnother={() => {}} />);
+    await expectAccessible();
   });
 });
