@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import ReplayPanel from "./ReplayPanel";
 import { getEvidence, type Answer, type DataUsed, type Evidence, type HowIGotThis, type Verification } from "../api";
 
 type Loaded = { state: "loading" } | { state: "ready"; evidence: Evidence | null } | { state: "error" };
@@ -28,7 +29,7 @@ const rows = (n: number) => `${count(n)} ${n === 1 ? "row" : "rows"}`;
  * recorded trust assessment, shown as written: no client-side trust logic and never a percentage
  * (H11, AR-8). The level is written out, not shown by colour alone.
  */
-export function VerificationCard({ verification }: { verification: Verification }) {
+export function VerificationCard({ verification, questionId }: { verification: Verification; questionId?: string }) {
   return (
     <section aria-labelledby="verification-title" className="card evidence-card">
       <h2 id="verification-title" className="evidence-title">
@@ -45,8 +46,10 @@ export function VerificationCard({ verification }: { verification: Verification 
         </ul>
       )}
       {verification.note && <p className="muted small">{verification.note}</p>}
-      {/* The correction replay (TMP-29, Issue #29) goes here. */}
-      <div className="replay-slot" data-testid="replay-slot" />
+      {/* The correction replay (TMP-29, Issue #38), read from the audit log. */}
+      <div className="replay-slot" data-testid="replay-slot">
+        {questionId && <ReplayPanel questionId={questionId} />}
+      </div>
     </section>
   );
 }
@@ -229,7 +232,7 @@ export default function EvidenceCards({ questionId, answer }: { questionId: stri
   }
   return (
     <div className="evidence-cards">
-      <VerificationCard verification={loaded.evidence.verification} />
+      <VerificationCard verification={loaded.evidence.verification} questionId={questionId} />
       <DataUsedCard evidence={loaded.evidence} answer={answer} />
     </div>
   );
@@ -268,6 +271,9 @@ export function NotAvailableCard({ questionId }: { questionId: string }) {
           No answer was released, so no verification support was assessed.
         </p>
       )}
+      <div className="replay-slot">
+        <ReplayPanel questionId={questionId} />
+      </div>
     </section>
   );
 }

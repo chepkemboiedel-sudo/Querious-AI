@@ -276,6 +276,34 @@ export async function getEvidence(questionId: string): Promise<Evidence | null> 
   return body.evidence;
 }
 
+/** One attempt in the correction replay, as recorded in the audit log (Issue #38, RC-22). */
+export interface ReplayStep {
+  attempt: number;
+  stage: Stage;
+  stage_label: string;
+  label: "not_executed" | "executed_failed_checks" | "answer_released";
+  outcome: string;
+  reason: string;
+  error: string | null;
+  failed_checks: string[];
+  plan_change: string[];
+  /** Only when the attempt's query actually reached the database. */
+  sql: string | null;
+}
+
+export interface Replay {
+  attempts: ReplayStep[];
+  total: number;
+  outcome: { state: string; text: string } | null;
+  note: string;
+}
+
+/** The correction replay: read from the audit log, no model call, no query (Issue #38). */
+export async function getReplay(questionId: string): Promise<Replay> {
+  const body = await request<{ replay: Replay }>(`/questions/${encodeURIComponent(questionId)}/replay`);
+  return body.replay;
+}
+
 export async function getQuestion(questionId: string): Promise<QuestionStatus> {
   return request<QuestionStatus>(`/questions/${encodeURIComponent(questionId)}`);
 }
