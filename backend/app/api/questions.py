@@ -25,13 +25,17 @@ RC-09, RC-11, RC-20, US-03, US-04; H7; AR-12.
 - ``GET /questions/{question_id}/events`` returns the run's audit events, read from the
   audit log (ARCHITECTURE Section 4: api reads audit only). It answers only after the run
   has finished, and events never hold row values. It is the demo view of the audit trail.
+- ``GET /questions/{question_id}/replay`` returns the correction replay (#38), read only from the
+  audit log: each attempt's stage, outcome label, error, plan change and, only when its query
+  reached the database, its SQL. No model call and no query; it works after a restart too.
 - ``GET /questions/{question_id}/evidence`` returns screen 7's evidence, built from the audit
   log by fixed templates (TMP-27, Issue #6; H10, AR-7): the recorded verification support with
   its reasons, the Data used provenance, and for "How I got this" the risk class, the checks
   grouped by risk, and the executed SQL exactly as recorded. It answers only after the run has
   finished, and ``evidence`` is ``null`` when no verification support was recorded (for example
-  a run that stopped before a query ran). SQL reaches the browser only here, after it ran, and
-  the browser shows it only inside "How I got this" (RC-13, POLICY P-3).
+  a run that stopped before a query ran). SQL reaches the browser only here and from ``/replay``,
+  after it ran, and the browser shows it only inside "How I got this" and "Replay correction"
+  (RC-13, RC-22, POLICY P-3).
 
 The API runs the pipeline only through :func:`app.pipeline.question.run_question` (and
 :func:`~app.pipeline.question.continue_question`), and builds screen 7's evidence from the audit
@@ -54,6 +58,7 @@ from pydantic import BaseModel, Field
 from app.audit.events import AuditStore
 from app.pipeline.evidence import build_evidence
 from app.pipeline.preview import Preview
+from app.pipeline.replay import build_replay
 from app.pipeline.question import (
     MAX_ATTEMPTS,
     Clarification,
@@ -242,3 +247,23 @@ def evidence(question_id: str) -> dict:
         raise HTTPException(409, detail={"reason": "running",
                                          "message": "The evidence is shown once the run has finished."})
     return jsonable_encoder({"question_id": question_id, "evidence": build_evidence(AuditStore().read(question_id))})
+
+
+@router.get("/{question_id}/replay")
+def replay(question_id: str) -> dict:
+    """The correction replay (#38): each attempt as recorded in the audit log, never a new run.
+
+    It reads only the audit log, so it also works for a question asked before a restart. 409 while
+    the question is still running; 404 when nothing was recorded for it.
+    """
+    with _lock:
+        run = _runs.get(question_id)
+    if run is not None and not run.done.is_set():
+        raise HTTPException(409, detail={"reason": "running",
+                                         "message": "The replay is shown once the run has finished."})
+    stored = AuditStore().read(question_id)
+    if not stored:
+        raise HTTPException(404, detail={"reason": "unknown_question",
+                                         "message": "There is no question with that ID."})
+    return {"question_id": question_id, "replay": build_replay(stored)}
+
