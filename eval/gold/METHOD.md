@@ -33,7 +33,7 @@ The evaluation date is fixed at **2026-06-01**. "The last N days" means the wind
   - truncation (G45);
   - correction limit (G46).
 - Answerable questions have a `gold_plan` (the plan format, IR v1), a `gold_result` and a `risk_class`. Ambiguous and unsupported questions have no plan and no result, only the expected behaviour.
-- `risk_class` is the class the fixed risk policy (`risk-policy-v1`) gives the gold plan. The owner confirms these classes in the #42 pull request.
+- `risk_class` is the class the fixed risk policy (`risk-policy-v1`) gives the gold plan. The owner approved them as the gold classes on 2026-12-13 (option (a), recorded on #42). Because they equal the policy's own output, the harness uses them only to group checks by risk class and reports no agreement figure.
 
 ## How the expected answers were checked independently of Querious
 
