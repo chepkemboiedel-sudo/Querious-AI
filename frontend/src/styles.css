@@ -1333,3 +1333,20 @@ td {
 .history-status {
   font-weight: 600;
 }
+
+/* --- Screen 10: answer feedback (Issue #40) -------------------------------------------- */
+
+.answer-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* The chosen rating is marked by a heavier outline and weight, not by colour alone. */
+.answer-feedback [aria-pressed="true"] {
+  font-weight: 700;
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
