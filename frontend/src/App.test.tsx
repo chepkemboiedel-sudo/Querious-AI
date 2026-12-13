@@ -235,7 +235,7 @@ describe("Screen 2: Data overview (US-02)", () => {
 });
 
 describe("Navy sidebar", () => {
-  it("shows the current dataset and the four links, with unbuilt screens disabled", async () => {
+  it("shows the current dataset and the three links", async () => {
     await openOverview();
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getByText(SAMPLE.name)).toBeInTheDocument();
@@ -243,17 +243,8 @@ describe("Navy sidebar", () => {
 
     expect(within(nav).getByRole("button", { name: "Data overview" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("button", { name: "Ask" })).not.toHaveAttribute("aria-current");
-    const history = within(nav).getByRole("button", { name: /^History/ });
-    expect(history).toHaveAttribute("aria-disabled", "true");
-    expect(history).toHaveAccessibleDescription("Not available yet"); // not shown by colour alone
+    expect(within(nav).getByRole("button", { name: "History" })).not.toHaveAttribute("aria-disabled");
     expect(within(nav).getByRole("button", { name: "Change dataset" })).toBeEnabled();
-  });
-
-  it("disabled links do nothing", async () => {
-    await openOverview();
-    const nav = screen.getByRole("navigation", { name: "Main" });
-    fireEvent.click(within(nav).getByRole("button", { name: /^History/ }));
-    expect(screen.getByRole("heading", { name: "Data overview" })).toBeInTheDocument();
   });
 
   it("Change dataset returns to Start, and can be cancelled", async () => {
