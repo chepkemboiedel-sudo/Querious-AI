@@ -100,7 +100,7 @@ def test_each_row_shows_status_support_clarification_and_rating(api) -> None:
     rows = rows_by_id(client)
     assert rows[answered]["status"] == "Answered" and rows[answered]["support"] == "High"
     assert rows[answered]["clarified"] is None
-    assert (rows[answered]["rating"], rows[answered]["rating_label"]) == ("correct", "Rated correct")
+    assert (rows[answered]["rating"], rows[answered]["rating_label"]) == ("correct", "Marked correct")
     assert rows[failed]["status"] == "No answer" and rows[failed]["support"] in (None, "Not available")
     assert rows[failed]["rating_label"] == "Not rated"
     assert rows[clarified]["clarified"] == " · ".join(
@@ -113,7 +113,7 @@ def test_the_latest_rating_counts(api) -> None:
     store = AuditStore()
     store.append(FeedbackEvent(question_id=answered, rating="correct"))
     store.append(FeedbackEvent(question_id=answered, rating="incorrect"))
-    assert rows_by_id(client)[answered]["rating_label"] == "Flagged an issue"
+    assert rows_by_id(client)[answered]["rating_label"] == "Issue flagged"
 
 
 def test_a_question_left_waiting_for_a_choice_has_no_result(api) -> None:

@@ -19,7 +19,7 @@ STATUS_LABELS = {"answered": "Answered", "empty": "No rows matched", "failed": "
                  "clarify": "Waiting for a choice"}
 _LEVEL_LABELS = {"high": "High", "medium": "Medium", "low": "Low", "not_available": "Not available"}
 #: How the user's rating is shown (POLICY P-7): stored as correct or incorrect.
-RATING_LABELS = {"correct": "Rated correct", "incorrect": "Flagged an issue", None: "Not rated"}
+RATING_LABELS = {"correct": "Marked correct", "incorrect": "Issue flagged", None: "Not rated"}  # prototype wording
 
 
 def _group(stored: list[StoredEvent]) -> dict[str, list[StoredEvent]]:

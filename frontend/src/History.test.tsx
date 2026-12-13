@@ -8,7 +8,7 @@ import { SAMPLE, SAMPLE_TERMS, mockApi } from "./test-helpers";
 const ANSWERED: HistoryRow = {
   question_id: "q1", question: "Which cities have active customers?", asked_at: "2026-12-12T09:30:00+00:00",
   state: "answered", status: "Answered", support: "High", clarified: null, rating: "correct",
-  rating_label: "Rated correct", dataset_fingerprint: "sha256:aaa",
+  rating_label: "Marked correct", dataset_fingerprint: "sha256:aaa",
 };
 const CLARIFIED: HistoryRow = {
   ...ANSWERED, question_id: "q2", question: "Revenue by area in 2025", support: "Medium",
@@ -62,7 +62,7 @@ describe("Screen 9: History (US-08)", () => {
     const first = screen.getByRole("button", { name: /Which cities have active customers\?/ });
     expect(first).toHaveTextContent("Answered");
     expect(first).toHaveTextContent("Support: High");
-    expect(first).toHaveTextContent("Rated correct");
+    expect(first).toHaveTextContent("Marked correct");
     expect(first).toHaveTextContent("q1");
     const second = screen.getByRole("button", { name: /Revenue by area/ });
     expect(second).toHaveTextContent("Clarified: total amount · per city · 2025");
