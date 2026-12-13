@@ -10,6 +10,7 @@ export default defineConfig({
       "/datasets": "http://127.0.0.1:8000",
       "/semantic": "http://127.0.0.1:8000",
       "/questions": "http://127.0.0.1:8000",
+      "/history": "http://127.0.0.1:8000",
       "/health": "http://127.0.0.1:8000",
     },
   },
