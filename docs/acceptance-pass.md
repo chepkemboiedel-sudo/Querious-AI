@@ -34,10 +34,14 @@ Results of the MVP acceptance pass: every US-01 to US-13 check, the accessibilit
 | US-10 | Up to three validated follow-ups, each run as a new question | `test_followups.py`, `FollowUps.test.tsx` | Pass |
 | US-11 | Risk class per RC-18; mandatory checks run before release; a failed join check blocks the answer | `test_risk.py`, `test_base_checks.py`, `test_medium_checks.py`, `test_high_checks.py` | Pass |
 | US-12 | A term that refers to a missing column fails at load with a clear error | `test_semantic_layer.py` | Pass |
-| US-13 | One command produces the evaluation report | `eval/run_eval.py`, `test_eval_harness.py` (#7). The first real-model report is committed with #7 | Pass for the harness; the report follows the owner's run |
+| US-13 | One command produces the evaluation report | `eval/run_eval.py`, `test_eval_harness.py`; first report `eval/reports/2026-12-13_gemini-3.5-flash-lite.md` (#7) | Pass: the command and report work. The measured results are below |
 
 **Known non-blocking limitations**
-- Measured accuracy is whatever the #7 report shows. It is not assumed to meet the 80% target (E-4).
+- **First evaluation report (2026-12-13, `gemini-3.5-flash-lite`):** execution accuracy 24.2% (8 of 33), so the 80% target is not met (E-4).
+  - 62 of 112 runs (55%) ended in an AI service error and count as failures, so this run is not a fair measurement. A rerun with fewer service errors is needed before the accuracy figure means anything.
+  - Clarification recall was 0 of 5.
+  - G42 (unsupported) was answered with High support. It should be looked at.
+  - Honest failure held: failed runs showing no number, 89 of 89; mandatory-check coverage, 23 of 23.
 - `@slow` tests (`test_load_timing.py`) are not run in CI. They are run by hand before being cited.
 - The production bundle is about 704 kB (Vite warns above 500 kB). This is acceptable for a local single-user app (H12).
 - Mobile layouts are out of scope (non-goal).
