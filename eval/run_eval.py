@@ -1,4 +1,4 @@
-"""The one-command evaluation harness (TMP-34, Issue #7; US-13, SDD §7.2).
+r"""The one-command evaluation harness (TMP-34, Issue #7; US-13, SDD §7.2).
 
 Runs every gold question in ``eval/gold/gold_set.json`` through the real Querious pipeline (the same
 ``run_question`` the app uses, with all its checks) and writes an honest report with its
