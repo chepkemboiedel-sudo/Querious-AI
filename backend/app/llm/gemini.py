@@ -7,6 +7,11 @@
   a model (OD-1 stays open).
 - Calls use the lowest-randomness settings: temperature 0, top-k 1, one candidate (RC-06).
 - Every failure becomes one :class:`ProviderError`, and every call has a time limit (RC-12).
+- The response schema is adapted to the JSON Schema subset Gemini enforces (Issue #92):
+  a string ``const`` becomes a one-value ``enum`` (Gemini enforces string enums), a non-string
+  ``const`` is dropped, and ``discriminator`` keys are dropped. Without this,
+  tag fields such as a plan's ``kind`` reach the model unconstrained and it invents values.
+  Callers still validate every answer against their own models (H2).
 
 The call uses the Gemini REST API through the standard library (``urllib``), so no model
 SDK and no new dependency is added. Tests pass a fake ``transport`` and never touch the
@@ -15,6 +20,7 @@ network or need a key (AR-11).
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -35,6 +41,40 @@ DEFAULT_TIMEOUT_SECONDS = 20.0  # RC-11: a typical question completes within 20 
 
 # Lowest-randomness settings available (RC-06, AR-10).
 GENERATION_SETTINGS: dict[str, Any] = {"temperature": 0.0, "topK": 1, "candidateCount": 1}
+
+# Keys whose values are maps of *names* (not schema keywords): a property called "const" is kept.
+_NAME_MAPS = frozenset({"properties", "$defs", "definitions", "patternProperties"})
+# Keys whose values are data, not schema: copied unchanged.
+_DATA_KEYS = frozenset({"default", "examples", "enum"})
+
+
+def gemini_schema(schema: Any) -> Any:
+    """A copy of ``schema`` that Gemini enforces.
+
+    A string ``const`` becomes a one-value ``enum``. A non-string ``const`` (such as the plan's
+    ``ir_version``) is dropped rather than sent as a number enum, which Gemini may refuse; the
+    caller's validation still checks it (H2). ``discriminator`` keys are dropped. The caller's
+    schema is not changed, and everything else is kept as is.
+    """
+    if isinstance(schema, list):
+        return [gemini_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "discriminator":
+            continue
+        if key == "const":
+            if isinstance(value, str):
+                out["enum"] = [value]
+        elif key in _DATA_KEYS:
+            out[key] = copy.deepcopy(value)
+        elif key in _NAME_MAPS and isinstance(value, dict):
+            out[key] = {name: gemini_schema(sub) for name, sub in value.items()}
+        else:
+            out[key] = gemini_schema(value)
+    return out
+
 
 _MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -122,7 +162,7 @@ class GeminiProvider(LLMProvider):
             "generationConfig": {
                 **GENERATION_SETTINGS,
                 "responseMimeType": "application/json",
-                "responseJsonSchema": schema,
+                "responseJsonSchema": gemini_schema(schema),
             },
         }).encode("utf-8")
 

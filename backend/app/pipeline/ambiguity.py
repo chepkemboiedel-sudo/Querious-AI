@@ -49,11 +49,14 @@ from app.pipeline.ir import (
     ColumnRef,
     Measure,
     Name,
+    AggregateFunction,
     PlanSchemaError,
     QueryPlan,
+    TimeUnit,
     RelativeDateFilter,
     parse_plan,
 )
+from app.pipeline.planner import kind_values, literal_values
 from app.pipeline.schema_profile import TableProfile, llm_schema
 from app.pipeline.sql_gate import UnsafeSQLError
 from app.pipeline.validator import PlanValidationError, ValidatedPlan, validate_plan
@@ -63,7 +66,7 @@ __all__ = ["AmbiguityCheck", "AmbiguityOutputError", "Alternative", "Interpretat
            "ProviderError", "PROMPT_VERSION", "MAX_ALTERNATIVES", "build_prompt", "check_ambiguity",
            "response_json_schema", "revalidate"]
 
-PROMPT_VERSION = "ambiguity-v1"
+PROMPT_VERSION = "ambiguity-v2"  # v2: the allowed values (#92)
 MAX_ALTERNATIVES = 3
 MIN_ALTERNATIVES = 2
 
@@ -74,12 +77,22 @@ If the question has one reasonable meaning, set "ambiguous" to false and give no
 If its measure, grouping or time period could reasonably be read in more than one way, set "ambiguous" to true and give two or three alternatives, each a different meaning.
 A word in the question that matches no column, term or metric exactly may be read as different listed columns, terms or metrics in different alternatives.
 Each alternative names one measure, its grouping columns and its time period (or none), using only the tables and columns listed under "schema" and the joins, terms and metrics listed under "semantic_layer", by their exact names.
-Do not write SQL. Do not write explanations."""
+Do not write SQL. Do not write explanations.
+"""
 
 
 # --- one alternative: IR parts only ------------------------------------------------------
 
 TimePeriod = Annotated[Union[BetweenFilter, RelativeDateFilter], Field(discriminator="kind")]
+
+# Taken from the IR models, so the prompt cannot drift from what the validator accepts (#92).
+INSTRUCTIONS += (
+    "Use only these values. A measure's \"kind\": "
+    + ", ".join(f'"{v}"' for v in kind_values(Measure))
+    + ". An aggregate's \"function\": " + ", ".join(f'"{v}"' for v in literal_values(AggregateFunction))
+    + ". A time period's \"kind\": " + ", ".join(f'"{v}"' for v in kind_values(TimePeriod))
+    + ". A relative date's \"unit\": " + ", ".join(f'"{v}"' for v in literal_values(TimeUnit)) + "."
+)
 
 
 class Interpretation(BaseModel):
