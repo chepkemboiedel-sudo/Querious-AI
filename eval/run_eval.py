@@ -280,7 +280,8 @@ def build_report(gold: dict[str, Any], results: dict[str, list[Run]], *, model: 
     checks_by_class: dict[str, Counter] = defaultdict(Counter)
     for r in answered_runs:
         checks_by_class[r.risk_class or "unknown"].update(r.checks_by_outcome)
-    risk_agree = [q["id"] for q in measured if first[q["id"]].risk_class == q["risk_class"]]
+    # The gold classes equal risk-policy-v1's output (owner decision (a) on #42, 2026-12-13), so an
+    # agreement rate would be 100% by construction. They are used only to group checks; none is reported.
 
     fixture = {}
     for q in gold["questions"]:
@@ -328,7 +329,7 @@ def build_report(gold: dict[str, Any], results: dict[str, list[Run]], *, model: 
                                         len(incorrect_answered)),
         "acceptance": {
             "RC-17 support levels (answered runs)": dict(Counter(r.support or "none" for r in answered_runs)),
-            "RC-18 risk class agrees with gold": _rate(len(risk_agree), len(measured)),
+            "RC-18 risk classes (answered runs)": dict(Counter(r.risk_class or "unknown" for r in answered_runs)),
             "RC-19 checks by risk class": {k: dict(v) for k, v in sorted(checks_by_class.items())},
             "RC-20 clarified before running": _rate(sum(first[q].queries_run == 0 for q in clarified), len(clarified)),
             "RC-21 answers with follow-ups (at most 3)": _rate(sum(0 < r.follow_ups <= 3 for r in answered_runs),
@@ -395,7 +396,8 @@ def to_markdown(report: dict[str, Any]) -> str:
         "## Acceptance fixtures (RC-17 to RC-22)",
         "",
         f"- RC-17 support levels on answered runs: {a['RC-17 support levels (answered runs)']}",
-        f"- RC-18 risk class agrees with the gold class: {_pct(a['RC-18 risk class agrees with gold'])}",
+        f"- RC-18 risk classes on answered runs: {a['RC-18 risk classes (answered runs)']} (no agreement figure: "
+        "the gold classes are the fixed policy's own output)",
         f"- RC-19 check outcomes by risk class: {a['RC-19 checks by risk class']}",
         f"- RC-20 clarified before anything ran: {_pct(a['RC-20 clarified before running'])}",
         f"- RC-21 answers with one to three follow-ups: {_pct(a['RC-21 answers with follow-ups (at most 3)'])}",
@@ -463,7 +465,9 @@ def main(argv: list[str] | None = None) -> int:
                           progress=lambda line: print(line, flush=True))
     json_path, md_path = save(report, args.out)
     acc = report["execution_accuracy"]
-    print(f"Execution accuracy {_pct(acc)} (target {ACCURACY_TARGET:.0%}). Report: {md_path.relative_to(ROOT)}")
+    full = md_path.resolve()
+    shown = full.relative_to(ROOT) if full.is_relative_to(ROOT) else full
+    print(f"Execution accuracy {_pct(acc)} (target {ACCURACY_TARGET:.0%}). Report: {shown}")
     return 0
 
 

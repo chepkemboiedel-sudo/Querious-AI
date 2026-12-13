@@ -99,7 +99,8 @@ def test_latency_calls_attempts_checks_and_support_are_reported(report) -> None:
     assert report["model_calls_per_question"]["mean"] > 0
     assert sum(report["attempts_used"].values()) == 12
     assert report["mandatory_check_coverage"]["rate"] == 1.0
-    assert report["acceptance"]["RC-18 risk class agrees with gold"]["denominator"] == 3
+    assert set(report["acceptance"]["RC-18 risk classes (answered runs)"]) <= {"low", "medium", "high"}
+    assert not any("agree" in name for name in report["acceptance"])  # owner decision (a) on #42
     assert report["acceptance"]["RC-19 checks by risk class"]
     assert report["acceptance"]["RC-22 attempts with a replay label"]["rate"] == 1.0
     assert set(report["acceptance"]["RC-17 support levels (answered runs)"]) <= {"high", "medium", "low"}
@@ -144,3 +145,35 @@ def test_nothing_in_the_app_imports_the_harness() -> None:
     for path in (ROOT / "backend/app").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         assert "run_eval" not in text and "import eval" not in text and "from eval" not in text, path
+
+
+def test_the_api_key_never_appears_in_output_logs_or_the_report(tmp_path, monkeypatch, capsys, caplog) -> None:
+    """POLICY D-2: a real-provider run (fake transport, no network) never prints, logs or saves the key."""
+    import logging
+
+    from app.llm.gemini import API_KEY_ENV, GeminiProvider, HttpResponse
+    from app.llm.gemini import MODEL_ENV as PROVIDER_MODEL_ENV
+
+    key = "test-key-must-never-be-printed-7f3a"
+    sent = []
+
+    def transport(url, headers, body, timeout):
+        sent.append(headers.get("x-goog-api-key"))
+        return HttpResponse(429, f'{{"error": "quota for {key}"}}'.encode())  # a refusal that echoes the key
+
+    monkeypatch.setenv(API_KEY_ENV, key)
+    monkeypatch.setenv(PROVIDER_MODEL_ENV, "gemini-test")  # main() sets it; monkeypatch restores it
+    monkeypatch.setattr(run_eval, "default_provider", lambda: GeminiProvider.from_env(transport=transport))
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps({**GOLD, "questions": [BY_ID["G01"], BY_ID["G14"]]}), encoding="utf-8")
+    caplog.set_level(logging.DEBUG)
+
+    assert run_eval.main(["--model", "gemini-test", "--runs", "1", "--gold", str(gold_path),
+                          "--out", str(tmp_path / "out")]) == 0
+
+    printed = capsys.readouterr()
+    saved = [p.read_text(encoding="utf-8") for p in (tmp_path / "out").iterdir()]
+    assert sent and set(sent) == {key}  # the key went only into the request header
+    assert len(saved) == 2
+    for text in (printed.out, printed.err, caplog.text, *saved):
+        assert key not in text
