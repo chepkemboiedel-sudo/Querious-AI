@@ -240,12 +240,18 @@ def events(question_id: str) -> dict:
 
 @router.get("/{question_id}/evidence")
 def evidence(question_id: str) -> dict:
-    run = _get(question_id)
     with _lock:
-        done, outcome = run.done.is_set(), run.outcome
-    if not done or outcome is None or outcome.clarification is not None:
-        raise HTTPException(409, detail={"reason": "running",
-                                         "message": "The evidence is shown once the run has finished."})
+        run = _runs.get(question_id)
+    if run is not None:
+        with _lock:
+            done, outcome = run.done.is_set(), run.outcome
+        if not done or outcome is None or outcome.clarification is not None:
+            raise HTTPException(409, detail={"reason": "running",
+                                             "message": "The evidence is shown once the run has finished."})
+    elif not AuditStore().read(question_id):
+        # Not in memory (asked before a restart, #39): read from the audit log, or 404 if unknown.
+        raise HTTPException(404, detail={"reason": "unknown_question",
+                                         "message": "There is no question with that ID."})
     return jsonable_encoder({"question_id": question_id, "evidence": build_evidence(AuditStore().read(question_id))})
 
 
