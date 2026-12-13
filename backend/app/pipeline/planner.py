@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
 from app.llm import default_provider
 from app.llm.provider import LLMProvider, ProviderError
@@ -43,12 +43,43 @@ from app.llm.provider import LLMProvider, ProviderError
 # rest of the pipeline and the API get the provider types and the default provider from here.
 __all__ = ["LLMProvider", "ProviderError", "default_provider", "plan_query", "build_prompt",
            "strip_literals", "PlannerResult", "PlannerOutputError", "PROMPT_VERSION"]
-from app.pipeline.ir import PlanIssue, PlanSchemaError, QueryPlan, parse_plan, plan_json_schema
+from app.pipeline.ir import (
+    AggregateFunction,
+    Filter,
+    Measure,
+    PlanIssue,
+    PlanSchemaError,
+    QueryPlan,
+    TimeUnit,
+    parse_plan,
+    plan_json_schema,
+)
 from app.pipeline.schema_profile import TableProfile, llm_schema
 from app.pipeline.validator import PlanValidationError
 from app.semantic.loader import ActiveSemanticLayer
 
-PROMPT_VERSION = "planner-v2"  # v2: the chosen "interpretation" (Issue #26)
+PROMPT_VERSION = "planner-v3"  # v2: the chosen "interpretation" (#26); v3: the allowed values (#92)
+
+def kind_values(union: Any) -> list[str]:
+    """The ``kind`` tags of a discriminated IR union (``Annotated[Union[...], Field(...)]``)."""
+    return [get_args(member.model_fields["kind"].annotation)[0] for member in get_args(get_args(union)[0])]
+
+
+def literal_values(literal: Any) -> list[str]:
+    return list(get_args(literal))
+
+
+def _one_of(values: list[str]) -> str:
+    return ", ".join(f'"{v}"' for v in values)
+
+
+# Taken from the IR models, so the prompt cannot drift from what the validator accepts (#92).
+ALLOWED_VALUES = (
+    f'Use only these values. A measure\'s "kind": {_one_of(kind_values(Measure))}. '
+    f'An aggregate\'s "function": {_one_of(literal_values(AggregateFunction))}. '
+    f'A filter\'s "kind": {_one_of(kind_values(Filter))}. '
+    f'A relative date\'s "unit": {_one_of(literal_values(TimeUnit))}.'
+)
 
 INSTRUCTIONS = """\
 You draft a query plan for a question about a dataset.
@@ -58,7 +89,8 @@ Use only the joins, terms and metrics listed under "semantic_layer", by their ex
 When the question uses a business term, use its definition from "semantic_layer", not your own.
 If "interpretation" is present, the user chose that meaning of the question: use exactly its measure, grouping, time period and joins.
 If "previous_error" is present, your last plan was refused for those reasons: fix them.
-Do not write SQL."""
+Do not write SQL.
+""" + ALLOWED_VALUES
 
 
 @dataclass(frozen=True)
