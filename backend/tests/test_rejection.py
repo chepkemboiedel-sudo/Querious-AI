@@ -63,6 +63,17 @@ REJECTED = {
         "Email it to my manager",
         "Export the orders to Excel",
     ],
+    "unsupported_aggregate": [  # Issue #90: summaries the plan format cannot express
+        "What is the median order amount?",  # gold G42
+        "Median amount by city",
+        "What is the 90th percentile of order amounts?",
+        "Show the quartiles of amount",
+        "What is the standard deviation of amount by segment?",
+        "std dev of order amounts",
+        "What is the variance of amounts in 2025?",
+        "What is the mode of the order amounts?",
+        "Find the modal value of amount",
+    ],
 }
 ALLOWED = [
     "What was total revenue by region in 2025?",  # live finding: not rejected, it goes on (#26)
@@ -77,6 +88,14 @@ ALLOWED = [
     "Select the top cities by number of orders",
     "How many customers have an email?",
     "Count orders by status",
+    # near-misses for #90: supported summaries and ordinary words
+    "What is the average order amount?",
+    "What is the mean amount by city?",
+    "Total amount in the middle of the month",
+    "Count orders by mode of payment",
+    "Which shipping mode has the most orders?",
+    "What is the highest amount by segment?",
+    "Which city deviates most from the average amount?",
 ]
 CASES = [(kind, q) for kind, questions in REJECTED.items() for q in questions]
 
@@ -114,7 +133,8 @@ def test_the_rules_are_fixed_patterns_not_a_model() -> None:
     source = Path(reject_early.__code__.co_filename).read_text(encoding="utf-8")
     modules = {n.module for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ImportFrom) and n.module}
     assert not any(m.startswith("app.llm") or "planner" in m or "ambiguity" in m for m in modules)
-    assert {kind for kind, _, _ in RULES} == {"data_change", "forecast", "causal", "unsupported"}
+    assert {kind for kind, _, _ in RULES} == {"data_change", "forecast", "causal", "unsupported",
+                                              "unsupported_aggregate"}
 
 
 # --- early rejection stops at understanding, before anything is called, planned or run -----
@@ -215,7 +235,8 @@ def test_other_validator_rejections_are_not_called_missing_data(sample) -> None:
 
 # --- rephrasings are templated and schema-valid ---------------------------------------------
 
-@pytest.mark.parametrize("kind", ["forecast", "causal", "data_change", "unsupported", "missing_data",
+@pytest.mark.parametrize("kind", ["forecast", "causal", "data_change", "unsupported", "unsupported_aggregate",
+                                  "missing_data",
                                   "plan_invalid", "plan_rejected", "query", "checks", "compile"])
 def test_every_rephrasing_is_schema_valid_on_the_sample(sample, kind) -> None:
     suggestion = suggest(kind, loader.active_dataset().tables)
@@ -338,3 +359,30 @@ def test_every_rejection_and_failure_is_audited(sample) -> None:
         assert logged[0].event_type == "question" and logged[-1].event_type == "outcome"
         # The failure's own classification is recorded, not only the steps before it.
         assert expected[question_id] in errors[-1].message
+
+
+# --- Issue #90: unsupported aggregates (gold G42) ------------------------------------------
+
+def test_an_unsupported_aggregate_is_refused_in_words_with_an_average_suggested(sample) -> None:
+    outcome = run_question("q-median", "What is the median order amount?", MockProvider([]))
+    failure = outcome.failure
+    assert outcome.answer is None and failure.reason == "unsupported_aggregate"
+    assert "median" in failure.message and "averages" in failure.message
+    assert failure.rephrasing is not None and failure.rephrasing.startswith("What is the average ")
+    assert validates(suggest("unsupported_aggregate", loader.active_dataset().tables).plan)
+
+
+def test_gold_g42_now_ends_with_no_answer_even_if_the_model_would_plan_an_average(sample, execution_spy) -> None:
+    """Before #90 the model's average plan was answered with High support (first evaluation report)."""
+    gold = json.loads((Path(__file__).resolve().parents[2] / "eval/gold/gold_set.json").read_text(encoding="utf-8"))
+    g42 = next(q for q in gold["questions"] if q["id"] == "G42")
+    assert g42["label"] == "unsupported"  # the gold expectation is unchanged
+    average = {"ir_version": 1, "source_table": "orders",
+               "aggregations": [{"kind": "aggregate", "function": "avg",
+                                 "column": {"table": "orders", "column": "amount"}, "alias": "median amount"}]}
+    mock = MockProvider([CLEAR, average])
+    outcome = run_question("q-g42", g42["question"], mock)
+    assert outcome.answer is None and outcome.failure.reason == "unsupported_aggregate"
+    assert mock.calls == []
+    execution_spy.assert_nothing_ran()
+

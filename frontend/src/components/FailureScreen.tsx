@@ -34,6 +34,8 @@ const CAPABILITY: Record<string, string> = {
   forecast: "Forecasting future values: not supported.",
   causal: "Explaining why something happened: not supported.",
   unsupported: "This kind of request: not supported.",
+  unsupported_aggregate:
+    "Medians, percentiles, modes and spreads: not supported yet (totals, averages, minimums, maximums and counts are).",
   missing_data: "Supported operation, but the data it needs is missing.",
   plan_invalid: "Could not match the question to supported operations on this data.",
   plan_rejected: "Could not match the question to supported operations on this data.",

@@ -160,6 +160,9 @@ REASONS = {
                 "or predict future values, so nothing was run.",
     "causal": "Querious can show what your data contains, but not why it happened, so nothing was run.",
     "unsupported": "This is not something Querious can do with your data, so nothing was run.",
+    "unsupported_aggregate": "Querious can't compute medians, percentiles, modes, standard deviations or "
+                             "variances yet. It can compute totals, averages, minimums, maximums and "
+                             "counts, so nothing was run.",
     "missing_data": "Your dataset does not have the data this question asks about, so nothing was "
                     "run on your data.",
     "ambiguity": "Querious could not check whether your question has more than one meaning, so "
@@ -210,7 +213,7 @@ class AttemptRecord:
 
 
 #: Failures about the question itself: these come with a rephrasing suggestion.
-REPHRASED = frozenset({"data_change", "forecast", "causal", "unsupported", "missing_data",
+REPHRASED = frozenset({"data_change", "forecast", "causal", "unsupported", "unsupported_aggregate", "missing_data",
                        "plan_invalid", "plan_rejected", "compile", "query", "checks"})
 
 #: How each kind of failed model call is reported (RC-12).
