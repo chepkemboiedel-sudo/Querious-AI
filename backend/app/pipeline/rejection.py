@@ -9,7 +9,11 @@ and before anything is planned, compiled or run, by fixed rules on the question 
 - ``forecast``: a question about the future (will, forecast, predict, next quarter, ...);
 - ``causal``: a "why" question, or one asking what caused something;
 - ``unsupported``: a request Querious does not do at all: running SQL or code it is given,
-  using data from the internet, or sending or exporting results.
+  using data from the internet, or sending or exporting results;
+- ``unsupported_aggregate``: a summary the plan format cannot express (median, percentile or
+  quantile, mode, standard deviation, variance; Issue #90). Without this rule the model
+  drafted a plan with a different aggregate, such as the average, and it was answered as if
+  it were the one asked for (gold question G42, RISK-04).
 
 The rules are regular expressions, not a model (H1: the model has exactly two jobs). They
 are checked in that order, and the first match decides. Missing data (a question about data
@@ -33,7 +37,7 @@ from typing import Any, Literal
 from app.pipeline.schema_profile import ColumnProfile, TableProfile
 from app.semantic.loader import DATE_TYPES, NUMERIC_PREFIXES
 
-RejectionKind = Literal["data_change", "forecast", "causal", "unsupported"]
+RejectionKind = Literal["data_change", "forecast", "causal", "unsupported", "unsupported_aggregate"]
 
 _FLAGS = re.IGNORECASE
 
@@ -73,6 +77,16 @@ RULES: list[tuple[RejectionKind, str, re.Pattern[str]]] = [
     ("unsupported", "send_or_export",
      re.compile(r"\b(send|e-?mail)\s+(it|this|that|them|the\s+\w+)\s+to\b|\bexport\b.*\b(to|as)\s+"
                 r"(excel|csv|pdf|a\s+file|file)\b", _FLAGS)),
+    # --- summaries the plan format cannot express (OD-2: no IR extension; Issue #90) ------------
+    ("unsupported_aggregate", "median_or_quantile",
+     re.compile(r"\b(medians?|percentiles?|quantiles?|quartiles?|deciles?|interquartile)\b", _FLAGS)),
+    ("unsupported_aggregate", "spread",
+     re.compile(r"\b(standard\s+deviations?|std\.?\s*devs?|stdevs?|variances?)\b", _FLAGS)),
+    # "mode" only as the statistic: "mode of payment" or "dark mode" are not refused.
+    ("unsupported_aggregate", "statistical_mode",
+     re.compile(r"\b(statistical\s+mode|modal\s+(value|amount)|mode\s+value|"
+                r"mode\s+of\s+(the\s+)?(\w+\s+)?(amounts?|values?|prices?|scores?|totals?|quantit(y|ies)))\b",
+                _FLAGS)),
 ]
 
 #: Validator issue codes meaning the plan asks for data the dataset does not have.
@@ -152,6 +166,9 @@ def suggest(kind: str, tables: list[TableProfile]) -> Suggestion | None:
         what = f"the number of rows in {table.name}"
     plan: dict[str, Any] = {"ir_version": 1, "source_table": table.name, "aggregations": [measure]}
 
+    if kind == "unsupported_aggregate" and number is not None:
+        average = {"kind": "aggregate", "function": "avg", "column": ref(number), "alias": f"average {number.name}"}
+        return Suggestion(f"What is the average {number.name} in {table.name}?", {**plan, "aggregations": [average]})
     if kind == "forecast" and date is not None:
         plan["filters"] = [{"kind": "relative_date", "column": ref(date), "last": 1, "unit": "year"}]
         return Suggestion(f"What was {what} over the last year?", plan)

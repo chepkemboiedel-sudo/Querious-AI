@@ -36,6 +36,12 @@ const CASES: Record<string, Failed> = {
   data_change: failed("data_change", "Querious only reads your data and never changes it, so nothing was run.", {}, REPHRASE),
   causal: failed("causal", "Querious can show what your data contains, but not why it happened, so nothing was run.", {}, REPHRASE),
   unsupported: failed("unsupported", "This is not something Querious can do with your data, so nothing was run.", {}, REPHRASE),
+  unsupported_aggregate: failed(
+    "unsupported_aggregate",
+    "Querious can't compute medians, percentiles, modes, standard deviations or variances yet. It can compute totals, averages, minimums, maximums and counts, so nothing was run.",
+    {},
+    "What is the average amount in orders?",
+  ),
   missing_data: failed(
     "missing_data",
     "Your dataset does not have the data this question asks about, so nothing was run on your data.",
@@ -102,6 +108,16 @@ describe("Screen 8: Honest failure", () => {
   it("shows the capability line for each kind", () => {
     renderFailure(CASES.forecast);
     expect(screen.getByText("Forecasting future values: not supported.")).toBeInTheDocument();
+  });
+
+  it("says which summaries are not supported for a median or similar question (#90)", () => {
+    renderFailure(CASES.unsupported_aggregate);
+    expect(
+      screen.getByText(
+        "Medians, percentiles, modes and spreads: not supported yet (totals, averages, minimums, maximums and counts are).",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/What is the average amount in orders\?/)).toBeInTheDocument();
   });
 
   it("lists each attempt with its outcome in words", () => {
